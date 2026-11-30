@@ -54,6 +54,7 @@ app.get("/api/config", (req, res) => {
     posthogKey: process.env.POSTHOG_KEY || "",
     posthogHost: process.env.POSTHOG_HOST || "https://us.i.posthog.com",
     dataMode: MODE,
+    inviteOnly: INVITE_ONLY, // board site: no "Create account"; invite links set a password
     supabaseUrl: access.enabled ? process.env.SUPABASE_URL : "",
     supabasePublishableKey: access.enabled ? process.env.SUPABASE_PUBLISHABLE_KEY : "", // public by design; RLS protects data
   });

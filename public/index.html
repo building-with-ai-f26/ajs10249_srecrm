@@ -312,12 +312,19 @@
     <!-- Sign-in (Supabase Auth). Shown only when the server has sign-in turned on. -->
     <section id="login" class="card" style="padding:20px;max-width:380px;margin:24px auto" hidden>
       <h2 style="margin-top:0">Sign in to SRECRM</h2>
-      <p class="empty" style="margin-top:0">Demo with made-up data. New here? Pick an email and password and click Create account.</p>
+      <p id="login-intro" class="empty" style="margin-top:0">Demo with made-up data. New here? Pick an email and password and click Create account.</p>
+      <form id="set-password-form" hidden>
+        <p class="sub" style="margin-top:0">Welcome. Choose a password for <strong id="set-password-email"></strong>.</p>
+        <label>New password (8+ characters)<br><input id="new-password" type="password" minlength="8" autocomplete="new-password" required style="width:100%"></label><br><br>
+        <button class="btn" type="submit">Save password</button>
+        <p id="set-password-msg" class="empty" role="status"></p>
+      </form>
       <form id="login-form">
         <label>Email<br><input id="login-email" type="email" autocomplete="email" required style="width:100%"></label><br><br>
         <label>Password (8+ characters)<br><input id="login-password" type="password" minlength="8" autocomplete="current-password" required style="width:100%"></label><br><br>
         <button class="btn" type="submit" data-mode="in">Sign in</button>
-        <button class="btn ghost" type="submit" data-mode="up">Create account</button>
+        <button class="btn ghost" type="submit" data-mode="up" id="create-account">Create account</button>
+        <button class="btn ghost" type="button" id="forgot-password" hidden>Forgot password?</button>
         <p id="login-msg" class="empty" role="status"></p>
       </form>
     </section>
@@ -504,14 +511,49 @@
     // Resolves once someone is signed in (or right away when sign-in is off, e.g. local live-sheet mode).
     const signedIn = configLoaded.then(cfg => new Promise(resolve => {
       if (!cfg.supabaseUrl || !window.supabase) return resolve();
+      // An invite or password-reset link arrives with "type=invite" / "type=recovery" in the URL hash.
+      // Read it before createClient, which consumes the hash and signs the person in.
+      const linkType = (new URLSearchParams(location.hash.slice(1)).get("type")) || "";
       sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey);
       const showWho = session => {
         document.getElementById("who-email").textContent = session.user.email;
         document.getElementById("who").hidden = false;
       };
+      const box = document.getElementById("login");
+      if (cfg.inviteOnly) {
+        // Board site: no self sign-up (it's off in Supabase too). Invited people set a password from their email link.
+        document.getElementById("login-intro").textContent = "For SREC board members. Use the email you were invited with. First time? Open the invite link in your email to choose a password.";
+        document.getElementById("create-account").hidden = true;
+        document.getElementById("forgot-password").hidden = false;
+        document.getElementById("forgot-password").addEventListener("click", async () => {
+          const msg = document.getElementById("login-msg");
+          const email = document.getElementById("login-email").value.trim();
+          if (!email) { msg.textContent = "Type your email first."; return; }
+          const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + "/" });
+          msg.textContent = error ? error.message : "If that email is on the board list, a reset link is on its way.";
+        });
+      }
       sb.auth.getSession().then(({ data: { session } }) => {
+        if (session && (linkType === "invite" || linkType === "recovery")) {
+          box.hidden = false;
+          document.getElementById("login-form").hidden = true;
+          document.getElementById("set-password-form").hidden = false;
+          document.getElementById("set-password-email").textContent = session.user.email;
+          document.getElementById("set-password-form").addEventListener("submit", async e => {
+            e.preventDefault();
+            const msg = document.getElementById("set-password-msg");
+            msg.textContent = "Saving…";
+            const { error } = await sb.auth.updateUser({ password: document.getElementById("new-password").value });
+            if (error) { msg.textContent = error.message; return; }
+            history.replaceState(null, "", location.pathname);
+            box.hidden = true;
+            showWho(session);
+            track("password_set");
+            resolve();
+          });
+          return;
+        }
         if (session) { showWho(session); return resolve(); }
-        const box = document.getElementById("login");
         box.hidden = false;
         let mode = "in";
         box.querySelectorAll("button[data-mode]").forEach(b => b.addEventListener("click", () => { mode = b.dataset.mode; }));

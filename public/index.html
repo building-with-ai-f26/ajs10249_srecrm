@@ -828,6 +828,7 @@
         ${p.what_they_do.length ? `<ul>${p.what_they_do.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
         <p class="sub" style="font-size:13px">${esc(joinSub(p.hq && "HQ: " + p.hq, p.size))}</p>
         ${p.website ? `<p style="margin:0 0 6px"><a class="plain" href="${esc(p.website)}" target="_blank" rel="noopener noreferrer">${esc(p.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""))} ↗</a></p>` : ""}
+        ${p.sources && p.sources.length ? `<p class="ai-note">Sources: ${p.sources.map(s => `<a class="plain" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.url.replace(/^https?:\/\/(www\.)?/, "").split("/")[0])}</a>`).join(" · ")}</p>` : ""}
         <p class="ai-note">AI summary from public web sources, ${esc(p.fetched)}. Double-check before outreach.</p>`;
     }
 

@@ -25,3 +25,41 @@ services:
         sync: false
       - key: POSTHOG_HOST
         value: https://us.i.posthog.com
+
+  # The board site: the LIVE Google Sheet, invite-only. Uses its OWN Supabase project (not the demo's).
+  # Secret files (Render > srecrm-board > Environment > Secret Files), copied from srecrm-private:
+  #   oauth-client.json and token.json  -> mounted read-only at /etc/secrets/
+  - type: web
+    name: srecrm-board
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/config
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_SOURCE
+        value: google
+      - key: REAL_DATA_ONLINE
+        value: "1"              # opt-in; the server refuses google mode online without it
+      - key: GOOGLE_SHEET_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_FILE
+        value: /etc/secrets/oauth-client.json
+      - key: GOOGLE_TOKEN_FILE
+        value: /etc/secrets/token.json
+      - key: ORG_PROFILE_CACHE_FILE
+        value: /tmp/org-profiles.json   # lost on restart; firms are just looked up again
+      - key: SUPABASE_URL
+        sync: false             # the BOARD project, with public sign-ups turned off
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false             # its own key with a small credit limit
+      - key: POSTHOG_KEY
+        sync: false             # replays stay off outside sample mode (public/index.html)
+      - key: POSTHOG_HOST
+        value: https://us.i.posthog.com

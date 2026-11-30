@@ -1575,6 +1575,8 @@
         const types = (data.Org_Types && data.Org_Types.length ? data.Org_Types : [...new Set(data.Organizations.map(o => o.Type).filter(Boolean))]);
         document.getElementById("type-filter").insertAdjacentHTML("beforeend",
           types.map(t => `<option>${esc(t)}</option>`).join(""));
+        // On the real-data site you are whoever you signed in as; the server enforces it too.
+        if (data.Source.mode !== "sample" && data.Me && data.Me.name) me = data.Me.name;
         if (me && !team().includes(me)) me = "";
         document.getElementById("me").insertAdjacentHTML("beforeend",
           team().map(n => `<option${n === me ? " selected" : ""}>${esc(n)}</option>`).join(""));
@@ -1586,7 +1588,7 @@
         document.getElementById("approvals-tab").hidden = !seesApprovals();
         if (seesApprovals()) fillApprovalControls();
         if (!data.Source.canWrite) document.querySelector("#view-tasks .task-tools").hidden = true;
-        if (canApprove()) document.querySelector(".me-pick").hidden = true;
+        if (canApprove() || (data.Source.mode !== "sample" && data.Me && data.Me.name)) document.querySelector(".me-pick").hidden = true;
         route();
       })
       .catch(err => {

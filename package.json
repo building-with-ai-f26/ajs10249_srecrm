@@ -10,7 +10,8 @@
     "survey": "node --env-file=.env scripts/survey-folder.js",
     "survey:headers": "node --env-file=.env scripts/survey-headers.js",
     "enrich:dry": "node --env-file=.env scripts/enrich-conferences.js",
-    "eval": "node --env-file=.env scripts/eval-profiles.js"
+    "eval": "node --env-file=.env scripts/eval-profiles.js",
+    "access:sql": "node --env-file=.env scripts/access-sql.js"
   },
   "dependencies": {
     "@googleapis/drive": "^27.1.0",

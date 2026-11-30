@@ -13,11 +13,17 @@ const MODE = process.env.DATA_SOURCE || "sample";
 // Render sets RENDER=true. PUBLIC=1 lets you rehearse the public setup locally.
 const IS_PUBLIC = Boolean(process.env.RENDER) || process.env.PUBLIC === "1";
 const access = createAccess({ url: process.env.SUPABASE_URL, publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY });
-if (IS_PUBLIC && MODE !== "sample") {
-  // google/xlsx mode acts as MY Google account: it must never be reachable from the internet.
-  throw new Error(`Refusing to start: DATA_SOURCE=${MODE} on a public host. Real data stays on localhost until Build 5.`);
+// The live sheet online is opt-in (REAL_DATA_ONLINE=1, set only on the board site, never the demo).
+// Google mode acts as the admin's Google account, so every /api call must come from an invited
+// board member (Supabase sign-in + a members row with a board name set by an admin).
+const REAL_DATA_ONLINE = process.env.REAL_DATA_ONLINE === "1";
+if (IS_PUBLIC && MODE === "xlsx") throw new Error("Refusing to start: the Excel copy is for localhost only.");
+if (IS_PUBLIC && MODE === "google" && !REAL_DATA_ONLINE) {
+  throw new Error("Refusing to start: DATA_SOURCE=google on a public host needs REAL_DATA_ONLINE=1 (board site only).");
 }
 if (IS_PUBLIC && !access.enabled) throw new Error("Refusing to start: a public host needs SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY for sign-in.");
+// Real data with sign-in on: only people an admin has named in `members` get in.
+const INVITE_ONLY = MODE !== "sample" && access.enabled;
 const HOST = IS_PUBLIC ? "0.0.0.0" : "127.0.0.1";
 
 function createSource() {
@@ -61,6 +67,9 @@ app.use("/api", async (req, res, next) => {
     const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
     req.access = await access.forToken(token);
     if (!req.access) return res.status(401).json({ error: "Please sign in.", needLogin: true });
+    if (INVITE_ONLY && !req.access.name) {
+      return res.status(403).json({ error: "You're signed in, but not on the board list yet. Ask an admin to add you.", notInvited: true });
+    }
     next();
   } catch (err) {
     console.error("Access check failed:", err.message);
@@ -149,6 +158,10 @@ function sendSourceError(res, err, fallback) {
   if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
   const msg = String((err && err.message) || "");
   if (/invalid_grant|No refresh token|invalid_token/i.test(msg) || (err && err.code === 401)) {
+    if (IS_PUBLIC) {
+      console.error("Google token rejected: reconnect locally and update the Render secret file.");
+      return res.status(503).json({ error: "The sheet connection needs to be renewed. Please tell the admin." });
+    }
     return res.status(401).json({ error: "Google sign-in expired.", signIn: "/auth/google" });
   }
   if (err && err.code === 403) {
@@ -161,6 +174,7 @@ function sendSourceError(res, err, fallback) {
 app.get("/api/data", async (req, res) => {
   try {
     if (await needsSignIn()) {
+      if (IS_PUBLIC) return res.status(503).json({ error: "The sheet isn't connected yet. Please tell the admin." });
       return res.status(401).json({ error: "Sign in with Google to load the sheet.", signIn: "/auth/google" });
     }
     res.json({ ...filterForPerson(await getData(), req), Source: { mode: source.mode, canWrite: source.canWrite && !isChen(req) } });
@@ -169,7 +183,9 @@ app.get("/api/data", async (req, res) => {
   }
 });
 
-if (source.authUrl) {
+// Connecting the Google account happens on localhost only. Online, nobody can re-link the
+// server to a different Google account; the saved token comes from a Render secret file.
+if (source.authUrl && !IS_PUBLIC) {
   app.get("/auth/google", async (req, res) => {
     try {
       res.redirect(await source.authUrl());
@@ -235,6 +251,8 @@ app.post("/api/outreach", (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(row.Date) || isNaN(Date.parse(row.Date))) {
     return res.status(400).json({ error: "Date must be YYYY-MM-DD" });
   }
+  // Signed-in board members log as themselves, whatever the page sent.
+  if (INVITE_ONLY) row.Owner = req.access.name;
   if (!row.Owner) return res.status(400).json({ error: "Owner is required" });
   if (!row.Summary) return res.status(400).json({ error: "Summary is required" });
 
@@ -405,7 +423,7 @@ app.post("/api/tasks/done", (req, res) => {
   const id = clean(body.Task_ID, 20);
   const note = clean(body.Note, 300);
   const channel = clean(body.Channel, 40);
-  const doneBy = clean(body.Done_By, 80);
+  const doneBy = INVITE_ONLY ? req.access.name : clean(body.Done_By, 80);
   queued(res, "Could not complete the task", async data => {
     const task = data.Tasks.find(t => t.Task_ID === id);
     if (!task) return res.status(400).json({ error: "Unknown task" });

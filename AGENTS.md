@@ -29,6 +29,12 @@ One job: let a board member find a firm or contact, see the history, and log an 
 4. Verify the live site: open it at phone width, sign in, find a firm, open a contact, log an outreach; then rerun the 401 / RLS / 429 checks against the live URL and grep the live page source for secret keys.
 5. Rollback: in Render, Events → pick the last good deploy → Rollback (or `git revert` the bad commit and push).
 
+## Board site (live sheet online, render.yaml `srecrm-board`)
+- Runs only with `REAL_DATA_ONLINE=1`, its OWN Supabase project (public sign-ups off), and the Google token as a Render secret file. Never set REAL_DATA_ONLINE on the demo.
+- Invite-only is enforced in server.js too: a signed-in person with no `members.full_name` gets 403. Outreach and task completion are logged as the signed-in member.
+- Access facts: `npm run access:sql` writes a SQL file next to the Google token; I review and paste it. Rerun it after owners or approvals change in the sheet.
+- Test it with the local rehearsal (`PUBLIC=1`, `DATA_SOURCE=google`, `REAL_DATA_ONLINE=1`, a stand-in Supabase), and never test writes against the real sheet without asking.
+
 ## Ask me first
 - Deleting data or changing the database: any SQL that drops, deletes, updates or alters; running migrations; editing the Google Sheet outside the log tabs and Owner; `npm run dedupe` without dry run.
 - Keys, secrets and permissions: creating, rotating, reading out or pasting any key; changing .env or Render env vars; Supabase Auth settings, grants or RLS policies; Google OAuth scopes or sharing.

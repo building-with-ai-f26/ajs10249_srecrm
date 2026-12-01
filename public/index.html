@@ -1226,6 +1226,22 @@
     let apprLimit = 100;
     const picked = new Set();      // Contact_IDs ticked for a bulk decision
     const apprNotes = new Map();   // Contact_ID -> note typed on that row, sent with its next decision
+    // Contacts decided since the view last changed stay in the list (marked), so rows don't vanish mid-review.
+    const justDecided = new Set();
+    const APPR_VIEWS = {
+      todo: ["Needs a decision", "contacts missing a Yes or No on outreach or sponsorship"],
+      outreach: ["Approved for outreach", "contacts with Outreach: Yes"],
+      sponsorship: ["Approved for sponsorship", "contacts with Sponsorship: Yes"],
+      declined: ["Any No", "contacts with a No on either tag"],
+      all: ["Everyone", "every contact, decided or not"],
+    };
+    function inView(c, view) {
+      if (view === "todo") return needsDecision(c);
+      if (view === "outreach") return decisionOf(c, "Outreach") === "Yes";
+      if (view === "sponsorship") return decisionOf(c, "Sponsorship") === "Yes";
+      if (view === "declined") return decisionOf(c, "Outreach") === "No" || decisionOf(c, "Sponsorship") === "No";
+      return true;
+    }
     const APPR_EMPTY = {
       todo: "Everyone has a decision for both tags. Nice work.", outreach: "Nobody is approved for outreach yet.",
       sponsorship: "Nobody is approved for sponsorship yet.", declined: "No one has a No.", all: "No contacts match.",
@@ -1239,10 +1255,7 @@
       const ev = document.getElementById("appr-event").value;
       const panel = ev && data.Panels.find(p => p.Event_Name === ev);
       return data.Contacts.filter(c => {
-        if (apprFilter === "todo" && !needsDecision(c)) return false;
-        if (apprFilter === "outreach" && decisionOf(c, "Outreach") !== "Yes") return false;
-        if (apprFilter === "sponsorship" && decisionOf(c, "Sponsorship") !== "Yes") return false;
-        if (apprFilter === "declined" && decisionOf(c, "Outreach") !== "No" && decisionOf(c, "Sponsorship") !== "No") return false;
+        if (!inView(c, apprFilter) && !justDecided.has(c.Contact_ID)) return false;
         if (firm && (c.Organization || "__none__") !== firm) return false;
         if (panel && !panel.Contact_IDs.includes(c.Contact_ID)) return false;
         return !q || `${c.Name} ${c.Title} ${c.Organization}`.toLowerCase().includes(q);
@@ -1271,12 +1284,14 @@
       const meta = joinSub(c.Title, c.Organization || "No firm", c.Owner && "Owner: " + c.Owner,
         isAlum(c) && "Stern alum", last && "Last outreach " + last.Date, evs.length && "Spoke at " + evs.join(", "));
       const noteOpen = apprNotes.has(id);
-      return `<li class="appr-row${picked.has(id) ? " picked" : ""}" data-row="${esc(id)}">
+      const moved = justDecided.has(id) && !inView(c, apprFilter)
+        ? ` · <strong>Just decided</strong>, no longer in “${esc(APPR_VIEWS[apprFilter][0])}”` : "";
+      return `<li class="appr-row${picked.has(id) ? " picked" : ""}" data-row="${esc(id)}"${moved ? ' style="opacity:.65"' : ""}>
         ${canApprove() ? `<input type="checkbox" data-pick="${esc(id)}" aria-label="Select ${esc(c.Name)}"${picked.has(id) ? " checked" : ""}>` : "<span></span>"}
         <div class="appr-who">
           <button type="button" class="link" data-key="c:${esc(id)}">${esc(c.Name)}</button>
           ${canApprove() && !noteOpen ? '<button type="button" class="link" data-note-open style="font-size:12px;font-weight:500;margin-left:8px">+ note</button>' : ""}
-          <div class="meta">${esc(meta)}</div>
+          <div class="meta">${esc(meta)}${moved}</div>
         </div>
         ${decisionCell(c, "Outreach")}
         ${decisionCell(c, "Sponsorship")}
@@ -1294,11 +1309,15 @@
       const list = apprList();
       const shown = list.slice(0, apprLimit);
       const todo = data.Contacts.filter(needsDecision).length;
-      document.getElementById("appr-role").textContent = canApprove() ? "Chen Institute" : "View only";
+      document.getElementById("appr-role").textContent = canApprove()
+        ? (data.Me && data.Me.role === "podmate" ? "Testing as Chen reviewer" : "Chen Institute") : "View only";
       document.getElementById("appr-lead").textContent = canApprove()
         ? `${todo} of ${data.Contacts.length} contacts need a decision. Click Yes or No and it saves right away, or tick several and decide for all of them at once.`
         : "Only Chen Institute reviewers can make these decisions. Here you can see what they decided.";
-      document.querySelectorAll("#appr-chips .chip").forEach(ch => ch.setAttribute("aria-pressed", String(ch.dataset.appr === apprFilter)));
+      document.querySelectorAll("#appr-chips .chip").forEach(ch => {
+        ch.setAttribute("aria-pressed", String(ch.dataset.appr === apprFilter));
+        ch.textContent = `${APPR_VIEWS[ch.dataset.appr][0]} (${data.Contacts.filter(c => inView(c, ch.dataset.appr)).length})`;
+      });
       const allPicked = shown.length > 0 && shown.every(c => picked.has(c.Contact_ID));
       document.getElementById("appr-head").innerHTML =
         `${canApprove() ? `<input type="checkbox" id="pick-all" aria-label="Select all shown"${allPicked ? " checked" : ""}>` : "<span></span>"}
@@ -1307,7 +1326,17 @@
         ? shown.map(apprRow).join("") + (list.length > shown.length
           ? `<li class="more-row"><button type="button" class="btn ghost small" id="appr-more">Show ${Math.min(100, list.length - shown.length)} more</button></li>` : "")
         : `<li class="more-row empty">${esc(APPR_EMPTY[apprFilter])}</li>`;
-      document.getElementById("appr-stats").textContent = `Showing ${shown.length} of ${list.length}`;
+      // Say plainly which view and filters are on, so nobody wonders why the list looks the way it does.
+      const q = document.getElementById("appr-search").value.trim();
+      const firm = document.getElementById("appr-firm").value;
+      const ev = document.getElementById("appr-event").value;
+      const filters = [firm && `firm: ${firm === "__none__" ? "No firm" : firm}`, ev && `spoke at: ${ev}`, q && `search: “${q}”`].filter(Boolean);
+      const [viewName, viewWhat] = APPR_VIEWS[apprFilter];
+      document.getElementById("appr-stats").innerHTML =
+        `<strong style="color:var(--brand)">Viewing: ${esc(viewName)}</strong> · ${esc(viewWhat)}` +
+        (filters.length ? ` · filtered by ${esc(filters.join(", "))}` : "") +
+        ` · showing ${shown.length} of ${list.length}` +
+        (filters.length || apprFilter !== "todo" ? ' · <button type="button" class="link" id="appr-reset">Back to Needs a decision, no filters</button>' : "");
       renderBulkBar();
       renderApprCount();
     }
@@ -1329,7 +1358,7 @@
 
     async function decide(ids, tag, decision, note) {
       const json = await postJSON("/api/approvals", { Contact_IDs: ids, Tag: tag, Decision: decision, Note: note || "" });
-      ids.forEach(id => apprNotes.delete(id));
+      ids.forEach(id => { apprNotes.delete(id); justDecided.add(id); });
       track("approval_saved", { tag, decision, count: ids.length });
       const what = `${tag === "Outreach" ? "outreach" : "sponsorship"}: ${decision}`;
       if (json.warning) toast(json.warning, true);
@@ -1337,7 +1366,7 @@
       await reloadData();
     }
 
-    function setApprFilter() { apprLimit = 100; renderApprovals(); }
+    function setApprFilter() { apprLimit = 100; justDecided.clear(); renderApprovals(); }
     document.getElementById("appr-search").addEventListener("input", setApprFilter);
     document.getElementById("appr-firm").addEventListener("change", setApprFilter);
     document.getElementById("appr-event").addEventListener("change", setApprFilter);
@@ -1350,6 +1379,11 @@
 
     document.getElementById("view-approvals").addEventListener("click", async e => {
       if (e.target.closest("#appr-more")) { apprLimit += 100; return renderApprovals(); }
+      if (e.target.closest("#appr-reset")) {
+        apprFilter = "todo";
+        ["appr-search", "appr-firm", "appr-event"].forEach(id => { document.getElementById(id).value = ""; });
+        return setApprFilter();
+      }
       if (e.target.closest("#bulk-clear")) { picked.clear(); return renderApprovals(); }
       const open = e.target.closest("button[data-key]");
       if (open) return select(open.dataset.key);

@@ -303,6 +303,8 @@
       <span id="source"></span>
       <span id="who" hidden><span id="who-email"></span> · <button type="button" class="link" id="sign-out">Sign out</button></span>
       <label class="me-pick">I'm <select id="me" aria-label="Who are you?"><option value="">pick your name</option></select></label>
+      <label class="me-pick" id="act-as-pick" hidden>Test as <select id="act-as" aria-label="Test as">
+        <option value="board">Board member</option><option value="chen">Chen reviewer</option></select></label>
     </div>
   </header>
 
@@ -499,11 +501,14 @@
     function stripHash(url) { return typeof url === "string" ? url.split("#")[0] : url; }
     // ---------- Sign-in: attach the Supabase login token to every /api call ----------
     let sb = null;
+    // Podmate testers: act as a board member or as a Chen reviewer (the server ignores this for other roles).
+    let actAs = "board";
+    try { actAs = localStorage.getItem("srecrm.actAs") === "chen" ? "chen" : "board"; } catch {}
     const rawFetch = window.fetch.bind(window);
     window.fetch = async (url, opts = {}) => {
       if (sb && typeof url === "string" && url.startsWith("/api/") && url !== "/api/config") {
         const { data: { session } } = await sb.auth.getSession();
-        if (session) opts = { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + session.access_token } };
+        if (session) opts = { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + session.access_token, "X-Act-As": actAs } };
       }
       return rawFetch(url, opts);
     };
@@ -637,7 +642,7 @@
     function sponsorshipOK(c) { return decisionOf(c, "Sponsorship") === "Yes"; }
     function sponsorshipBadge(c) { return sponsorshipOK(c) ? badge("Sponsorship OK", "info") : ""; }
     function canApprove() { return Boolean(data.Me && data.Me.canApprove); }
-    function seesApprovals() { return Boolean(data.Me && ["chen", "admin", "approver"].includes(data.Me.role)); }
+    function seesApprovals() { return Boolean(data.Me && ["chen", "admin", "approver", "podmate"].includes(data.Me.role)); }
     function readOnlyReason() {
       return data.Source.mode === "xlsx" ? "Logging is off while reading the Excel copy." : "Your account can view the CRM but not edit it.";
     }
@@ -1627,6 +1632,16 @@
         fillTaskControls();
         // Approvals tab: Chen reviewers decide; admins and approvers can look. Chen accounts don't
         // pick an "I'm" name or add tasks, since they can't edit the CRM.
+        if (data.Me && data.Me.role === "podmate") {
+          const pick = document.getElementById("act-as");
+          pick.value = data.Me.actingAs || "board";
+          document.getElementById("act-as-pick").hidden = false;
+          pick.addEventListener("change", () => {
+            try { localStorage.setItem("srecrm.actAs", pick.value); } catch {}
+            location.hash = pick.value === "chen" ? "approvals" : "home";
+            location.reload();
+          });
+        }
         document.getElementById("approvals-tab").hidden = !seesApprovals();
         if (seesApprovals()) fillApprovalControls();
         if (!data.Source.canWrite) document.querySelector("#view-tasks .task-tools").hidden = true;

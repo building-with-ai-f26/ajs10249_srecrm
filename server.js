@@ -107,8 +107,12 @@ const aiLimit = rateLimit("ai", 10, 60_000);         // paid OpenRouter calls
 app.post("/api/*", writeLimit);
 
 // Chen Institute members browse the CRM read-only. Their only write is an approval decision.
-const isChen = req => Boolean(req.access && req.access.role === "chen");
-const SEES_APPROVAL_NOTES = ["chen", "admin", "approver"];
+// Podmates (testers) switch in the app between acting as a Chen reviewer and as a board member.
+// The page sends X-Act-As; it only matters for role 'podmate', and either way RLS still applies.
+const isPodmate = req => Boolean(req.access && req.access.role === "podmate");
+const actingAs = req => (isPodmate(req) && req.get("x-act-as") === "chen" ? "chen" : "board");
+const isChen = req => Boolean(req.access && (req.access.role === "chen" || (isPodmate(req) && actingAs(req) === "chen")));
+const SEES_APPROVAL_NOTES = ["chen", "admin", "approver", "podmate"];
 app.post("/api/*", (req, res, next) => {
   if (isChen(req) && req.path !== "/api/approvals") {
     return res.status(403).json({ error: "Chen Institute accounts can review and approve, but not edit the CRM." });
@@ -136,7 +140,8 @@ function filterForPerson(data, req) {
       const { Email, Phone, ...locked } = out;
       return { ...locked, Locked: true };
     }),
-    Me: { email: req.access.email, name: req.access.name, role: req.access.role, canApprove: isChen(req) },
+    Me: { email: req.access.email, name: req.access.name, role: req.access.role, canApprove: isChen(req),
+      actingAs: isPodmate(req) ? actingAs(req) : undefined },
   };
 }
 

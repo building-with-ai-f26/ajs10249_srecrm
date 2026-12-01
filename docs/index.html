@@ -271,6 +271,13 @@
       <li><strong>Deployed:</strong> the prompt fix and source links are live on the demo, and the board site (<a href="https://srecrm-board.onrender.com/">srecrm-board.onrender.com</a>) went live on Nov 30 with the live sheet behind invite-only sign-in. Checked from outside: 401 without sign-in or with a forged token, Google re-linking and secret files return 404, it uses the board's own Supabase project, and no keys appear in the page.</li>
       <li><strong>Also fixed (Nov 30):</strong> with sign-ups off on the board project, invited members had no way to choose a password. Invite and reset links now open a "choose a password" form, and the board sign-in shows Forgot password instead of Create account.</li>
       <li><strong>Outside review:</strong> pending. The reviewer isn't chosen yet; their feedback will be added here.</li>
+      <li><strong>Dec 1, podmate testing:</strong> a <code>podmate</code> role (<code>migrations/004</code>) lets testers switch between acting as a board member and as a Chen reviewer on the board site. Their changes carry a "Podmate:" name and are undone by restoring a named version of the sheet, then re-syncing access facts. Also new: a <strong>Club engagement</strong> section on each contact, showing the SREC events they spoke at, attended or registered for, interleaved with outreach, newest first. It reads the sheet's <code>Panelists</code>, <code>Event_Attendance</code> and <code>Events</code> tabs, read-only, and never their Notes. On the real sheet, 62 contacts have at least one event; every attendance row today is a speaker, because attendee lists aren't in the sheet yet.
+        <figure class="shot" style="margin:10px 0 0">
+          <img src="img/build4-club-engagement.png" width="1400" height="1600" loading="lazy"
+            alt="Contact page for a made-up contact with a Club engagement section: Spoke at Sample Panel Night, a call, Attended Sample Fall Networking Night, and an email, newest first.">
+          <figcaption>Club engagement on a contact, sample data.</figcaption>
+        </figure>
+      </li>
       <li><strong>Next:</strong> board members sign in on the board site and log real outreach; assign owners and get Chen approvals so members can see emails (today 3 of 224 contacts have an owner and none are approved); watch PostHog for real use. The Build 3 gap (a Chen approval that skips Approval_Log) still needs its database function.</li>
     </ul>
 

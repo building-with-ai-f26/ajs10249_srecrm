@@ -977,9 +977,31 @@
           <dt>Last touch</dt><dd>${esc(touchText(last))}</dd>
         </dl>
         ${renderRelationships(c)}
+        ${renderEngagement(c)}
         ${renderLogForm(c)}
-        ${renderActivity(historyFor([c.Contact_ID]), openTasks().filter(t => t.Contact_ID === c.Contact_ID),
+        ${renderActivity(null, openTasks().filter(t => t.Contact_ID === c.Contact_ID),
           { Contact_ID: c.Contact_ID }, false)}`;
+    }
+
+    // Club engagement: past and upcoming SREC events (spoke, attended, registered) and outreach, newest first.
+    const ENGAGEMENT_LABELS = { Spoke: "Spoke", Attended: "Attended", Registered: "Registered", Listed: "On the list" };
+    function renderEngagement(c) {
+      const ids = [c.Contact_ID, ...(c.Alt_IDs || [])];
+      const events = (data.Engagement || []).filter(e => ids.includes(e.Contact_ID));
+      const outreach = historyFor(ids);
+      const today = new Date().toLocaleDateString("en-CA");
+      const items = [
+        ...events.map(e => ({ Date: e.Date, html: `
+          <div class="sub">${esc(e.Date || "Date not in sheet")} · Event${e.Event_Type ? " · " + esc(e.Event_Type) : ""}</div>
+          <div><strong>${esc(e.Date > today ? "Upcoming: " + (e.Kind === "Spoke" ? "Speaking" : "Registered") : ENGAGEMENT_LABELS[e.Kind] || e.Kind)}</strong> · ${esc(e.Event_Name)}${e.Detail ? ` <span class="sub">(${esc(e.Detail)})</span>` : ""}</div>` })),
+        ...outreach.map(r => ({ Date: String(r.Date), html: `
+          <div class="sub">${esc(r.Date)} · Outreach · ${esc(r.Channel)} · ${esc(r.Owner)}</div>
+          <div>${esc(r.Summary)}</div>` })),
+      ].sort((a, b) => (b.Date || "").localeCompare(a.Date || ""));
+      const counts = `${events.length} event${events.length === 1 ? "" : "s"} · ${outreach.length} outreach`;
+      if (!items.length) return '<h3>Club engagement</h3><p class="empty">No events or outreach on record yet.</p>';
+      return `<h3>Club engagement <span class="sub" style="font-weight:500;font-size:13px">${counts}</span></h3>
+        <ul class="history">${items.map(i => `<li>${i.html}</li>`).join("")}</ul>`;
     }
 
     function renderDetail() {
@@ -1110,7 +1132,7 @@
       return `<h3>Tasks${tasks.length ? ` (${tasks.length} open)` : ""}</h3>
         ${tasks.length ? groupedTasks(tasks, showContact) : '<p class="empty" style="margin:0">No open tasks.</p>'}
         ${taskAddForm(target)}
-        ${renderHistory(historyRows, showContact)}`;
+        ${historyRows ? renderHistory(historyRows, showContact) : ""}`;
     }
 
     async function postJSON(url, body) {

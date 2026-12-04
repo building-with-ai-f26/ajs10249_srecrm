@@ -64,6 +64,7 @@ app.get("/api/config", (req, res) => {
     supabaseUrl: access.enabled ? process.env.SUPABASE_URL : "",
     supabasePublishableKey: access.enabled ? process.env.SUPABASE_PUBLISHABLE_KEY : "", // public by design; RLS protects data
     googleDomain: access.enabled ? access.googleDomain : "", // set: show only "Sign in with Google"
+    googleHd: access.enabled ? access.googleHd : "",
   });
 });
 
@@ -77,8 +78,8 @@ app.use("/api", async (req, res, next) => {
     if (!req.access) return res.status(401).json({ error: "Please sign in.", needLogin: true });
     if (req.access.denied) {
       const error = req.access.denied === "domain"
-        ? `Only @${access.googleDomain} Google accounts can use SRECRM. Sign in with your NYU account.`
-        : `Please sign in with your NYU Google account (@${access.googleDomain}).`;
+        ? `Only ${access.googleDomain} Google accounts can use SRECRM. Sign in with your NYU account.`
+        : `Please sign in with your NYU Google account (${access.googleDomain}).`;
       return res.status(403).json({ error, googleRequired: true });
     }
     if (INVITE_ONLY && !req.access.name) {

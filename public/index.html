@@ -531,7 +531,7 @@
       const box = document.getElementById("login");
       if (cfg.googleDomain) {
         // Google sign-in only, with an @nyu.edu account. The server turns away any other session.
-        document.getElementById("login-intro").textContent = `For SREC board members. Sign in with your NYU Google account (@${cfg.googleDomain}). An admin must add you first.`;
+        document.getElementById("login-intro").textContent = `For SREC board members. Sign in with your NYU Google account (${cfg.googleDomain}). An admin must add you first.`;
         document.getElementById("login-form").hidden = true;
         document.getElementById("google-login").hidden = false;
         const why = sessionStorage.getItem("srecrm.googleMsg");
@@ -541,7 +541,7 @@
           track("google_signin_started");
           const { error } = await sb.auth.signInWithOAuth({
             provider: "google",
-            options: { redirectTo: location.origin + "/", queryParams: { hd: cfg.googleDomain, prompt: "select_account" } },
+            options: { redirectTo: location.origin + "/", queryParams: { ...(cfg.googleHd ? { hd: cfg.googleHd } : {}), prompt: "select_account" } },
           });
           if (error) document.getElementById("google-msg").textContent = error.message;
         });

@@ -359,7 +359,6 @@
             <option value="senior">MD / Partner / Principal</option>
             <option value="exec">CEO / Founder / C-suite</option>
           </select></label>
-          <label>City (optional)<br><input id="f-city" placeholder="e.g. New York" style="width:100%"></label>
         </div>
         <label style="display:block;margin:10px 0"><input type="checkbox" id="f-alum"> Stern alumni only</label>
         <button type="submit" class="btn" id="finder-go">Show my best matches</button>
@@ -839,7 +838,7 @@
       junior: /\bassociate\b|\banalyst\b|\bmanager\b|\bcoordinator\b/i,
     };
     function titleLevel(t) { return Object.keys(TITLE_LEVELS).find(k => TITLE_LEVELS[k].test(t || "")) || ""; }
-    function findMatches({ words, type, level, city, alum }) {
+    function findMatches({ words, type, level, alum }) {
       const terms = String(words || "").toLowerCase().split(/[\s,]+/).filter(w => w.length > 2);
       const out = [];
       for (const c of data.Contacts) {
@@ -860,7 +859,6 @@
         if (isAlum(c)) { score += alum ? 0 : 2; why.push("Stern alum"); }
         const lv = titleLevel(c.Title);
         if (level) { if (lv === level) { score += 3; why.push("title level fits"); } else score -= 1; }
-        if (city && org.HQ_City && org.HQ_City.toLowerCase().includes(city.toLowerCase())) { score += 2; why.push(org.HQ_City); }
         if (!c.Owner) { score += 4; why.push("nobody has claimed them"); }
         else why.push(`owned by ${c.Owner}`);
         if (!c.Status) score += 1;
@@ -872,12 +870,10 @@
     function renderFinder() {
       const q = {
         words: document.getElementById("f-words").value, type: document.getElementById("f-type").value,
-        level: document.getElementById("f-level").value, city: document.getElementById("f-city").value.trim(),
-        alum: document.getElementById("f-alum").checked,
+        level: document.getElementById("f-level").value, alum: document.getElementById("f-alum").checked,
       };
       const list = findMatches(q);
       const note = [];
-      if (q.city && !data.Organizations.some(o => o.HQ_City)) note.push("Few firms have a city in the sheet yet, so city only nudges the ranking.");
       note.push(list.length ? `Top ${list.length} matches. Claim the ones you'd like to reach out to.` : "No matches. Try fewer words, or Any type / Any level.");
       document.getElementById("finder-note").textContent = note.join(" ");
       document.getElementById("finder-results").innerHTML = list.map(({ c, org, why }) => `

@@ -25,11 +25,11 @@ Everything lives in the club's Google Sheet; the app reads it and writes outreac
 ## Where do I start? (finding people to reach out to)
 1. Click **Where do I start?** on Home or on Firms & Outreach.
 2. Type the kind of work you're interested in (for example acquisitions, hospitality, debt), and
-   optionally pick a type of firm, a title level, a city, and "Stern alumni only".
+   optionally pick a type of firm, a title level, and "Stern alumni only".
 3. Click **Show my best matches**. People nobody has claimed are listed first, with the reasons
    they matched. Associates and analysts are usually easiest to reach; alumni reply more often.
 4. Click a name to open their page, or **Claim** to take them on.
-City is optional: few firms have a city filled in yet.
+SRECRM focuses on New York, so there is no city filter.
 
 ## Claiming contacts (ownership)
 - Every contact can have one owner on the board. Owning a contact means you're the one reaching out.

@@ -368,6 +368,28 @@
       <ol id="finder-results" style="margin:0;padding:0 20px 18px 40px"></ol>
     </dialog>
 
+    <!-- Help assistant: answers how-to questions from docs/help-guide.md (no contact data sent). -->
+    <button type="button" class="btn" id="help-open" hidden style="position:fixed;right:18px;bottom:18px;z-index:20;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.18)">? Help</button>
+    <dialog id="help" aria-labelledby="help-title" style="max-width:460px;width:94vw;border:1px solid var(--line);border-radius:14px;padding:0">
+      <div style="padding:16px 18px 6px;display:flex;justify-content:space-between;align-items:center">
+        <h2 id="help-title" style="margin:0;font-size:18px">How can I help?</h2>
+        <button type="button" class="link" data-close-help aria-label="Close">✕ Close</button>
+      </div>
+      <div id="help-log" style="padding:0 18px;max-height:50vh;overflow:auto" aria-live="polite">
+        <p class="sub">Ask how to do anything in SRECRM. I only know how the app works, not who's in it.</p>
+        <div id="help-starters" style="display:flex;flex-wrap:wrap;gap:6px">
+          <button type="button" class="chip" data-help-q="Where do I start?">Where do I start?</button>
+          <button type="button" class="chip" data-help-q="How do I claim a contact?">How do I claim a contact?</button>
+          <button type="button" class="chip" data-help-q="How do I ask another member for a contact?">Ask another member for a contact</button>
+          <button type="button" class="chip" data-help-q="How do I log outreach?">How do I log outreach?</button>
+        </div>
+      </div>
+      <form id="help-form" style="padding:12px 18px 16px;display:flex;gap:8px">
+        <input id="help-input" maxlength="800" placeholder="Type a question…" aria-label="Your question" style="flex:1" autocomplete="off">
+        <button class="btn" type="submit">Ask</button>
+      </form>
+    </dialog>
+
     <!-- Home -->
     <section id="view-home" hidden>
       <div class="card hero">
@@ -896,6 +918,51 @@
       }
     });
     document.getElementById("finder-form").addEventListener("submit", e => { e.preventDefault(); renderFinder(); });
+
+    // ---------- Help assistant ----------
+    const helpChat = []; // { role, content }, this visit only
+    function helpBubble(role, text) {
+      const div = document.createElement("div");
+      div.style.cssText = `margin:8px 0;padding:8px 10px;border-radius:10px;white-space:pre-wrap;font-size:14px;${role === "user" ? "background:var(--brand);color:#fff;margin-left:40px" : "background:var(--bg, #f4f2f7);margin-right:20px"}`;
+      div.textContent = text;
+      document.getElementById("help-log").appendChild(div);
+      div.scrollIntoView({ block: "end" });
+      return div;
+    }
+    async function askHelpQ(q) {
+      q = String(q || "").trim();
+      if (!q) return;
+      document.getElementById("help-starters").hidden = true;
+      helpBubble("user", q);
+      helpChat.push({ role: "user", content: q });
+      const pending = helpBubble("assistant", "…");
+      track("help_asked");
+      try {
+        const { answer } = await postJSON("/api/help", { messages: helpChat.slice(-8) });
+        pending.textContent = answer.replace(/\*\*(.+?)\*\*/g, "$1");
+        helpChat.push({ role: "assistant", content: answer });
+      } catch (err) {
+        pending.textContent = err.message;
+        helpChat.pop();
+      }
+    }
+    document.getElementById("help-open").addEventListener("click", () => {
+      document.getElementById("help").showModal();
+      document.getElementById("help-input").focus();
+      track("help_opened");
+    });
+    document.getElementById("help").addEventListener("click", e => {
+      if (e.target.closest("[data-close-help]")) return document.getElementById("help").close();
+      const starter = e.target.closest("[data-help-q]");
+      if (starter) askHelpQ(starter.dataset.helpQ);
+    });
+    document.getElementById("help-form").addEventListener("submit", e => {
+      e.preventDefault();
+      const input = document.getElementById("help-input");
+      const q = input.value;
+      input.value = "";
+      askHelpQ(q);
+    });
 
     function relationshipsOf(c) { return (data.Relationships || []).filter(r => r.Contact_ID === c.Contact_ID); }
     function knowsText(c) {
@@ -2051,6 +2118,7 @@
         if (seesApprovals()) fillApprovalControls();
         if (!data.Source.canWrite) document.querySelector("#view-tasks .task-tools").hidden = true;
         if (canApprove() || (data.Source.mode !== "sample" && data.Me && data.Me.name)) document.querySelector(".me-pick").hidden = true;
+        document.getElementById("help-open").hidden = false;
         route();
       })
       .catch(async err => {

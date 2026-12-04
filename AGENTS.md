@@ -11,6 +11,7 @@ One job: let a board member find a firm or contact, see the history, and log an 
 - Plain stack: Node + Express backend, plain HTML/CSS/JS frontend, no framework, no build step, unless I say otherwise.
 - Before saying "done", run the app and tell me exactly how you verified it.
 - Keep docs/index.html (Product Page = PRD + build log) up to date.
+- Keep docs/help-guide.md in step with the app: the in-app Help assistant (lib/helpAssistant.js) answers only from it. When a feature, button name or rule changes, update the guide in the same commit. The assistant never gets contact data.
 - If a task gets big or confusing, stop and propose a smaller slice.
 
 - Supabase holds ONLY access facts: members (login, board name, role) and contact_access (Contact_ID, owner, approval, hold, sharing, claimed_at) and access_requests (who asked an owner for which Contact_ID). Never put names, emails, phones or outreach in Supabase, and never write from Supabase back to the sheet.

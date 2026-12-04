@@ -7,6 +7,7 @@ const { createGoogleSource } = require("./lib/sources/google");
 const { createOrgProfiles } = require("./lib/orgProfile");
 const { createAccess } = require("./lib/access");
 const { TAGS, DECISIONS, withApprovals } = require("./lib/approvals");
+const { askHelp } = require("./lib/helpAssistant");
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODE = process.env.DATA_SOURCE || "sample";
@@ -131,7 +132,7 @@ const actingAs = req => (isPodmate(req) && req.get("x-act-as") === "chen" ? "che
 const isChen = req => Boolean(req.access && (req.access.role === "chen" || (isPodmate(req) && actingAs(req) === "chen")));
 const SEES_APPROVAL_NOTES = ["chen", "admin", "approver", "podmate"];
 app.post("/api/*", (req, res, next) => {
-  if (isChen(req) && req.path !== "/api/approvals" && req.path !== "/api/approvals/note") {
+  if (isChen(req) && !["/api/approvals", "/api/approvals/note", "/api/help"].includes(req.path)) {
     return res.status(403).json({ error: "Chen Institute accounts can review and approve, but not edit the CRM." });
   }
   next();
@@ -250,6 +251,23 @@ const profiles = createOrgProfiles({
 
 // Firm profile from the web. Only works for firms that exist in the data,
 // so the endpoint can't be used to send arbitrary prompts.
+// Help assistant: "how do I…?" answered from docs/help-guide.md. No contact data is sent.
+app.post("/api/help", aiLimit, async (req, res) => {
+  if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "The help assistant isn't set up here (no OpenRouter key)." });
+  const raw = Array.isArray((req.body || {}).messages) ? req.body.messages : [];
+  const messages = raw.slice(-8)
+    .filter(m => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+    .map(m => ({ role: m.role, content: m.content.slice(0, 800) }));
+  if (!messages.length || messages[messages.length - 1].role !== "user") return res.status(400).json({ error: "Ask a question." });
+  try {
+    const answer = await askHelp(messages, { apiKey: process.env.OPENROUTER_API_KEY, role: req.access && req.access.role });
+    res.json({ answer });
+  } catch (err) {
+    console.error("Help assistant failed:", err.message);
+    res.status(502).json({ error: "The help assistant is unavailable right now. Try again in a minute." });
+  }
+});
+
 app.get("/api/org-profile", aiLimit, async (req, res) => {
   if (!profiles.enabled) return res.status(503).json({ error: "Add OPENROUTER_API_KEY to .env to look up firms." });
   try {

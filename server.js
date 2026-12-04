@@ -515,6 +515,31 @@ app.post("/api/tasks/done", (req, res) => {
   });
 });
 
+// ---------- Admin cleanup: delete an outreach entry ----------
+// Admins only. The row is copied to Outreach_Deleted (so it can be put back), then cleared in
+// Outreach_Log. Localhost without sign-in counts as admin, like every other route there.
+app.post("/api/outreach/delete", (req, res) => {
+  if (req.access && req.access.role !== "admin") return res.status(403).json({ error: "Only admins can delete outreach." });
+  if (!source.canWrite || !source.deleteOutreach) return res.status(403).json({ error: "Deleting is off while reading the Excel copy." });
+  const body = req.body || {};
+  const row = Number(body.Row);
+  if (!Number.isInteger(row) || row < 0) return res.status(400).json({ error: "Unknown outreach entry." });
+  queued(res, "Could not delete the outreach", async data => {
+    const entry = data.Outreach_Log.find(o => o.Row === row);
+    if (!entry || entry.Contact_ID !== clean(body.Contact_ID, 20) || entry.Summary !== String(body.Summary || "").trim()) {
+      return res.status(409).json({ error: "That entry changed in the sheet. Refresh and try again." });
+    }
+    const by = (req.access && (req.access.name || req.access.email)) || "admin (localhost)";
+    await source.deleteOutreach(row, by, cur => {
+      if (String(cur.Summary || "").trim() !== entry.Summary || String(cur.Owner || "").trim() !== entry.Owner) {
+        throw new ConflictError("That row changed in the sheet. Refresh and try again.");
+      }
+    });
+    cache = null;
+    res.json({ deleted: true, Row: row });
+  });
+});
+
 // ---------- Sharing and "Ask owner" (migrations/005) ----------
 // These change access facts only (Supabase), never the sheet. The database functions check who may
 // do what; their messages come back to the person as is.

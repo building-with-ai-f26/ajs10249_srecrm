@@ -809,10 +809,31 @@
       if (!rows.length) return '<h3>Outreach history</h3><p class="empty">No outreach logged yet.</p>';
       return `<h3>Outreach history (${rows.length})</h3><ul class="history">` + rows.map(r => `
         <li>
-          <div class="sub">${esc(r.Date)} · ${esc(r.Channel)} · ${esc(r.Owner)}${showContact ? " · " + esc(contactName(r.Contact_ID)) : ""}</div>
+          <div class="sub">${esc(r.Date)} · ${esc(r.Channel)} · ${esc(r.Owner)}${showContact ? " · " + esc(contactName(r.Contact_ID)) : ""}${canDeleteOutreach() && r.Row != null
+            ? ` <button type="button" class="link" data-delete-outreach="${esc(r.Row)}" style="font-size:12px;color:var(--bad, #b42318)">Delete</button>` : ""}</div>
           <div>${esc(r.Summary)}</div>
         </li>`).join("") + "</ul>";
     }
+    // Admins can delete outreach (e.g. test entries). The server checks the same rule.
+    function canDeleteOutreach() {
+      if (!data.Source || !data.Source.canWrite) return false;
+      return !data.Me || data.Me.role === "admin"; // no data.Me = localhost without sign-in
+    }
+    document.addEventListener("click", async e => {
+      const del = e.target.closest("button[data-delete-outreach]");
+      if (!del) return;
+      const entry = data.Outreach_Log.find(o => String(o.Row) === del.dataset.deleteOutreach);
+      if (!entry) return;
+      const who = contactName(entry.Contact_ID);
+      if (!confirm(`Delete this outreach to ${who}?\n\n${entry.Date} · ${entry.Channel} · ${entry.Owner}: ${entry.Summary}\n\nIt disappears from SRECRM and the Outreach_Log tab. A copy is kept in the Outreach_Deleted tab.`)) return;
+      del.disabled = true;
+      try {
+        await postJSON("/api/outreach/delete", { Row: entry.Row, Contact_ID: entry.Contact_ID, Summary: entry.Summary });
+        track("outreach_deleted");
+        toast("Outreach deleted. A copy is in the Outreach_Deleted tab.");
+        await reloadData();
+      } catch (err) { toast(err.message, true); del.disabled = false; }
+    });
 
     // ---------- Home and dashboard ----------
     function tile(num, label) {

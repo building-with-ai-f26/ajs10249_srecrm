@@ -535,8 +535,18 @@
         document.getElementById("login-intro").textContent = `For SREC board members. Sign in with your NYU Google account (${cfg.googleDomain}). An admin must add you first.`;
         document.getElementById("login-form").hidden = true;
         document.getElementById("google-login").hidden = false;
-        const why = sessionStorage.getItem("srecrm.googleMsg");
-        if (why) { document.getElementById("google-msg").textContent = why; sessionStorage.removeItem("srecrm.googleMsg"); }
+        let why = sessionStorage.getItem("srecrm.googleMsg");
+        sessionStorage.removeItem("srecrm.googleMsg");
+        // Supabase sends people back with ?error_code=... when Google sign-in didn't match an account.
+        const back = new URLSearchParams(location.search);
+        if (back.get("error_code")) {
+          why = back.get("error_code") === "signup_disabled"
+            ? "That Google account isn't on the SRECRM board list. Click below and pick the NYU account an admin added for you (check the email shown in Google's account list). Still stuck? Ask an admin."
+            : `Google sign-in didn't finish: ${back.get("error_description") || back.get("error_code")}`;
+          track("google_signin_failed", { code: back.get("error_code") });
+          history.replaceState(null, "", location.pathname);
+        }
+        if (why) document.getElementById("google-msg").textContent = why;
         document.getElementById("google-signin").addEventListener("click", async () => {
           document.getElementById("google-msg").textContent = "Opening Google…";
           track("google_signin_started");

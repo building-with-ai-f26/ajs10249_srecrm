@@ -150,10 +150,21 @@ function filterForPerson(data, req) {
         for (const [tag, a] of Object.entries(c.Approvals || {})) { const { Note, ...keep } = a; Approvals[tag] = keep; }
         out = { ...c, Approvals };
       }
+      if (req.access.claims) {
+        // Sharing status and my request, so the page can show Claim / Ask owner / Requested.
+        const s = req.access.sharing.get(c.Contact_ID) || {};
+        const mine = req.access.requests.find(r => r.contact_id === c.Contact_ID && r.requester_name === req.access.name);
+        out = { ...out, Sharing: s.sharing || "ask", Blocked: Boolean(s.blocked), My_Request: mine ? mine.status : "" };
+      }
       if (canWork(req, c.Contact_ID)) return out;
       const { Email, Phone, ...locked } = out;
       return { ...locked, Locked: true };
     }),
+    // Pending "Ask owner" requests this person can decide (theirs, or all of them for admins).
+    Requests: req.access.claims ? req.access.requests
+      .filter(r => r.status === "pending" && (r.owner_name === req.access.name || req.access.role === "admin"))
+      .map(r => ({ Id: r.id, Contact_ID: r.contact_id, From: r.requester_name, Owner: r.owner_name, Date: String(r.created_at).slice(0, 10) })) : [],
+    Claims: Boolean(req.access.claims),
     Me: { email: req.access.email, name: req.access.name, role: req.access.role, canApprove: isChen(req),
       actingAs: isPodmate(req) ? actingAs(req) : undefined },
   };
@@ -174,6 +185,7 @@ async function needsSignIn() {
 
 // Turn data-source failures into short, safe messages for the browser.
 function sendSourceError(res, err, fallback) {
+  if (err && err.userMessage) return res.status(400).json({ error: err.userMessage }); // a rule in Supabase said no
   if (err instanceof SheetShapeError) return res.status(500).json({ error: err.message });
   if (err instanceof ConflictError) return res.status(409).json({ error: err.message });
   const msg = String((err && err.message) || "");
@@ -310,16 +322,43 @@ app.post("/api/assign", (req, res) => {
     try {
       if (await needsSignIn()) return res.status(401).json({ error: "Sign in with Google first.", signIn: "/auth/google" });
       const data = await getData();
-      if (owner && data.Owners.length && !data.Owners.includes(owner)) {
+      const claims = kind === "contact" && req.access && req.access.claims; // migrations/005 is in
+      const selfClaim = claims && owner && owner === req.access.name;
+      if (owner && !selfClaim && data.Owners.length && !data.Owners.includes(owner)) {
         return res.status(400).json({ error: "Pick someone from the team list" });
       }
       const record = kind === "firm"
         ? data.Organizations.find(o => o.Org_Name === key)
         : data.Contacts.find(c => c.Contact_ID === key);
       if (!record) return res.status(400).json({ error: "Unknown record" });
-      if (kind === "contact" && !canWork(req, record.Contact_ID)) return forbidden(res);
+      if (kind === "contact" && !claims && !canWork(req, record.Contact_ID)) return forbidden(res);
+      // Contacts with claims on: Supabase decides first (it checks the rules and the 30-claim cap),
+      // then the sheet. If the sheet write fails, the Supabase change is undone.
+      let undo = null;
+      if (claims) {
+        const before = record.Owner || "";
+        const t = req.access.token;
+        if (selfClaim && !before) {
+          await access.rpc(t, "claim_contact", { cid: key });
+          undo = () => access.rpc(t, "release_contact", { cid: key });
+        } else if (!owner && before === req.access.name) {
+          await access.rpc(t, "release_contact", { cid: key });
+          undo = () => access.rpc(t, "claim_contact", { cid: key });
+        } else if (req.access.role === "admin") {
+          await access.rpc(t, "admin_set_owner", { cid: key, new_owner: owner || null });
+          undo = () => access.rpc(t, "admin_set_owner", { cid: key, new_owner: before || null });
+        } else {
+          return res.status(403).json({ error: before ? `${before} owns this contact. Only they or an admin can change it.` : "You can only claim contacts for yourself." });
+        }
+      }
       const ids = [key, ...(record.Alt_IDs || [])]; // duplicate rows of the same person
-      const previous = await source.setOwner(kind, key, owner, expected, ids);
+      let previous;
+      try {
+        previous = await source.setOwner(kind, key, owner, expected, ids);
+      } catch (err) {
+        if (undo) await undo().catch(e => console.error("Could not undo owner change in Supabase:", e.message));
+        throw err;
+      }
       cache = null;
       res.json({ kind, key, owner, previous });
     } catch (err) {
@@ -472,6 +511,46 @@ app.post("/api/tasks/done", (req, res) => {
     res.json({ Task_ID: id, Status: "Done", Done_Date: today(), Done_Note: note, logged });
   });
 });
+
+// ---------- Sharing and "Ask owner" (migrations/005) ----------
+// These change access facts only (Supabase), never the sheet. The database functions check who may
+// do what; their messages come back to the person as is.
+function claimsRoute(handler) {
+  return async (req, res) => {
+    if (!req.access || !req.access.claims) return res.status(409).json({ error: "Sharing isn't switched on yet (database update pending)." });
+    try {
+      await handler(req, res, req.access.token);
+    } catch (err) {
+      if (err.userMessage) return res.status(400).json({ error: err.userMessage });
+      console.error("Sharing action failed:", err.message);
+      res.status(503).json({ error: "Could not save that right now. Try again in a minute." });
+    }
+  };
+}
+const SHARING = ["free", "ask", "dnc"];
+
+app.post("/api/sharing", claimsRoute(async (req, res, token) => {
+  const id = clean((req.body || {}).Contact_ID, 20);
+  const value = SHARING.includes((req.body || {}).Sharing) ? req.body.Sharing : "";
+  if (!id || !value) return res.status(400).json({ error: "Pick Free to Connect, Ask Owner First or Do Not Contact." });
+  await access.rpc(token, "set_sharing", { cid: id, value });
+  res.json({ Contact_ID: id, Sharing: value });
+}));
+
+app.post("/api/request-access", claimsRoute(async (req, res, token) => {
+  const id = clean((req.body || {}).Contact_ID, 20);
+  if (!id) return res.status(400).json({ error: "Pick a contact." });
+  const owner = await access.rpc(token, "request_access", { cid: id });
+  res.status(201).json({ Contact_ID: id, Owner: owner });
+}));
+
+app.post("/api/requests/decide", claimsRoute(async (req, res, token) => {
+  const id = Number((req.body || {}).Id);
+  const approve = (req.body || {}).Approve === true;
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Unknown request." });
+  await access.rpc(token, "decide_request", { request_id: id, approve });
+  res.json({ Id: id, Approved: approve });
+}));
 
 // ---------- Chen Institute approvals ----------
 // One decision (Yes/No) on one tag for one or many contacts. Each contact gets its own Approval_Log row.

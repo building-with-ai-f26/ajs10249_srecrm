@@ -348,6 +348,7 @@
           </div>
         </div>
       </div>
+      <div class="card" id="home-requests" style="padding:16px 20px;margin-top:16px" hidden></div>
       <div class="tiles" id="home-tiles"></div>
 
       <h2 class="section-title">How it works</h2>
@@ -697,6 +698,52 @@
         ${names.map(n => `<option${n === current ? " selected" : ""}>${esc(n)}</option>`).join("")}
       </select>${via}${claim}`;
     }
+    // ---------- Claims and sharing (board site, migrations/005) ----------
+    const SHARING_LABELS = { free: "Free to Connect", ask: "Ask Owner First", dnc: "Do Not Contact" };
+    function isAdmin() { return Boolean(data.Me && data.Me.role === "admin"); }
+    function myName() { return (data.Me && data.Me.name) || me; }
+    function sharingSelect(c) {
+      return `<select class="sharing" data-sharing="${esc(c.Contact_ID)}" aria-label="Who can reach ${esc(c.Name)}">
+        ${Object.entries(SHARING_LABELS).map(([v, l]) => `<option value="${v}"${(c.Sharing || "ask") === v ? " selected" : ""}>${l}</option>`).join("")}
+      </select>`;
+    }
+    // Owner line for a contact when claims are on: Claim / Release / sharing / Ask owner.
+    function contactOwner(c, org) {
+      if (!data.Claims) return assignSelect("contact", c.Contact_ID, c.Owner, `Owner of ${c.Name}`, org && org.Owner);
+      const id = esc(c.Contact_ID);
+      const owner = c.Owner || "";
+      if (isAdmin()) {
+        return `${assignSelect("contact", c.Contact_ID, owner, `Owner of ${c.Name}`, org && org.Owner)}${owner ? " " + sharingSelect(c) : ""}`;
+      }
+      if (c.Blocked) return `${esc(owner || "Nobody")} ${badge("Chen: do not contact", "bad")}`;
+      if (!owner) return `<span class="sub">Unclaimed</span> <button type="button" class="btn small" data-claim="${id}" data-kind="contact">Claim</button>`;
+      if (owner === myName()) {
+        return `<strong>You</strong> ${sharingSelect(c)} <button type="button" class="link" data-release="${id}" style="font-size:12px">Release</button>`;
+      }
+      const label = badge(SHARING_LABELS[c.Sharing] || "", c.Sharing === "free" ? "good" : c.Sharing === "dnc" ? "bad" : "warn");
+      if (!c.Locked) return `${esc(owner)} ${label}`;
+      if (c.Sharing === "dnc") return `${esc(owner)} ${label} <span class="sub">Only ${esc(owner)} reaches out.</span>`;
+      if (c.My_Request === "pending") return `${esc(owner)} ${label} <span class="sub">Requested · waiting for ${esc(owner)}</span>`;
+      const again = c.My_Request === "denied" ? `<span class="sub">${esc(owner)} said not now. </span>` : "";
+      return `${esc(owner)} ${label} ${again}<button type="button" class="btn small" data-ask="${id}">Ask ${esc(owner.split(" ")[0])}</button>`;
+    }
+    function renderRequests() {
+      const box = document.getElementById("home-requests");
+      const list = (data.Requests || []);
+      box.hidden = !list.length;
+      if (!list.length) return;
+      box.innerHTML = `<h2 style="margin-top:0">Requests for your contacts <span class="badge warn">${list.length}</span></h2>
+        <p class="sub" style="margin-top:0">Approving shares that contact's email with them.</p>
+        <ul style="list-style:none;margin:0;padding:0">${list.map(r => {
+          const c = data.Contacts.find(x => x.Contact_ID === r.Contact_ID) || { Name: r.Contact_ID };
+          return `<li style="padding:6px 0;border-top:1px solid var(--line)"><strong>${esc(r.From)}</strong> asks to reach
+            <button type="button" class="link" data-key="c:${esc(r.Contact_ID)}">${esc(c.Name)}</button>${c.Organization ? ` (${esc(c.Organization)})` : ""}
+            ${isAdmin() && r.Owner !== myName() ? `<span class="sub">· owner ${esc(r.Owner)}</span>` : ""}
+            <span class="sub">· ${esc(r.Date)}</span>
+            <button type="button" class="btn small" data-decide-request="${r.Id}" data-approve="1">Approve</button>
+            <button type="button" class="btn ghost small" data-decide-request="${r.Id}" data-approve="0">Not now</button></li>`;
+        }).join("")}</ul>`;
+    }
     function relationshipsOf(c) { return (data.Relationships || []).filter(r => r.Contact_ID === c.Contact_ID); }
     function knowsText(c) {
       const names = [...new Set(relationshipsOf(c).map(r => r.Team_Member))];
@@ -743,6 +790,7 @@
         tile(data.Contacts.length, "contacts") +
         tile(data.Contacts.filter(isApproved).length, "approved to contact") +
         tile(data.Organizations.filter(isSponsor).length, "current sponsors");
+      renderRequests();
     }
     function renderDashboard() {
       const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
@@ -868,7 +916,7 @@
         <div class="badges" style="margin:0;grid-column:2">
           ${approvalBadge(c)} ${sponsorshipBadge(c)} ${isAlum(c) ? badge("Stern alum", "brand") : ""} ${badge(c.Status)}
         </div>
-        <div class="owner-row" style="grid-column:2;margin-top:4px">Owner ${assignSelect("contact", c.Contact_ID, c.Owner, `Owner of ${c.Name}`, org && org.Owner)}
+        <div class="owner-row" style="grid-column:2;margin-top:4px">Owner ${contactOwner(c, org)}
           ${knowsText(c) ? `<span class="knows">· ${esc(knowsText(c))}</span>` : ""}</div>
         <div class="actions">${contactActions(c, org)}</div>
       </li>`;
@@ -884,6 +932,12 @@
     }
 
     function lockNote(c) {
+      if (c.Locked && data.Claims) {
+        if (c.Blocked) return "The Chen Institute asked us not to contact this person.";
+        if (!c.Owner) return "Nobody owns this contact yet. Claim it to see the email and reach out.";
+        if (c.Sharing === "dnc") return `${c.Owner} handles this contact personally.`;
+        return `${c.Owner} owns this contact. Ask them, and if they approve, the email appears here.`;
+      }
       if (c.Locked) return "You don't have access to this contact yet: it isn't approved for outreach, its owner has a hold on it, or it's marked Do Not Contact. Ask its owner or an admin.";
       return c.Has_Email
         ? "Emails stay in the club's Google Sheet. Coming next: sign in with your NYU Google account, and if the contact list is shared with you, the email appears here."
@@ -999,7 +1053,7 @@
         <div class="badges">${approvalBadge(c)} ${sponsorshipBadge(c)} ${isAlum(c) ? badge("Stern alum", "brand") : ""} ${badge(c.Status)} ${org && isSponsor(org) ? badge("Firm is a sponsor", "good") : ""}</div>
         <div class="badges" style="margin-top:14px">${contactActions(c, org).replace(/<button[^>]*data-key[^>]*>Log outreach<\/button>/, "")}</div>
         <dl>
-          <dt>Owner</dt><dd class="owner-row" style="margin:0">${assignSelect("contact", c.Contact_ID, c.Owner, `Owner of ${c.Name}`, org && org.Owner)}</dd>
+          <dt>Owner</dt><dd class="owner-row" style="margin:0">${contactOwner(c, org)}</dd>
           ${org ? `<dt>Firm owner</dt><dd>${esc(orDash(org.Owner))}</dd>` : ""}
           <dt>Last touch</dt><dd>${esc(touchText(last))}</dd>
         </dl>
@@ -1632,6 +1686,51 @@
       const btn = e.target.closest("button[data-key]");
       if (btn) select(btn.dataset.key);
     });
+    // Claims and sharing: Release, Ask owner, sharing status, and deciding requests.
+    async function sharingAction(url, body, done, button) {
+      if (button) button.disabled = true;
+      try {
+        await postJSON(url, body);
+        toast(done);
+        await reloadData();
+      } catch (err) {
+        toast(err.message, true);
+        if (button) button.disabled = false;
+      }
+    }
+    document.addEventListener("click", e => {
+      const rel = e.target.closest("button[data-release]");
+      if (rel) {
+        const c = data.Contacts.find(x => x.Contact_ID === rel.dataset.release);
+        if (!c || !confirm(`Release ${c.Name}? Anyone on the board can claim them after this.`)) return;
+        rel.disabled = true;
+        assign("contact", c.Contact_ID, "", c.Owner).then(() => reloadData()).catch(() => { rel.disabled = false; });
+        return;
+      }
+      const ask = e.target.closest("button[data-ask]");
+      if (ask) {
+        const c = data.Contacts.find(x => x.Contact_ID === ask.dataset.ask);
+        track("access_requested");
+        return sharingAction("/api/request-access", { Contact_ID: ask.dataset.ask }, `Asked ${c ? c.Owner : "the owner"}. You'll see the email here if they approve.`, ask);
+      }
+      const dec = e.target.closest("button[data-decide-request]");
+      if (dec) {
+        const approve = dec.dataset.approve === "1";
+        track("access_request_decided", { approve });
+        return sharingAction("/api/requests/decide", { Id: Number(dec.dataset.decideRequest), Approve: approve },
+          approve ? "Approved. They can see the email now." : "Declined.", dec);
+      }
+      const open = e.target.closest("#home-requests button[data-key]");
+      if (open) return select(open.dataset.key);
+    });
+    document.addEventListener("change", e => {
+      const sel = e.target.closest("select[data-sharing]");
+      if (!sel) return;
+      sel.disabled = true;
+      track("sharing_set", { sharing: sel.value });
+      sharingAction("/api/sharing", { Contact_ID: sel.dataset.sharing, Sharing: sel.value }, `Set to ${SHARING_LABELS[sel.value]}.`);
+    });
+
     document.getElementById("detail").addEventListener("click", e => {
       const claim = e.target.closest("button[data-claim]");
       if (claim) {
@@ -1641,7 +1740,10 @@
           return;
         }
         claim.disabled = true;
-        assign(claim.dataset.kind, claim.dataset.claim, me, "").catch(() => { claim.disabled = false; });
+        // With claims on, reload so the email (now yours) shows up.
+        assign(claim.dataset.kind, claim.dataset.claim, me, "")
+          .then(() => (data.Claims && claim.dataset.kind === "contact" ? reloadData() : null))
+          .catch(() => { claim.disabled = false; });
         return;
       }
       const lock = e.target.closest("button[data-lock]");

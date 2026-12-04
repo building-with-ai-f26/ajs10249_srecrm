@@ -59,6 +59,10 @@ services:
         sync: false
       - key: GOOGLE_SIGNIN_DOMAIN
         sync: false             # set to nyu.edu ONLY after the Google provider is on in Supabase
+      - key: ACCESS_REQUEST_EMAIL
+        sync: false             # who gets "email the admin for access" requests
+      - key: ACCESS_REQUEST_NAME
+        sync: false             # shown on the button, e.g. AJ Spagnuolo
       - key: OPENROUTER_API_KEY
         sync: false             # its own key with a small credit limit
       - key: POSTHOG_KEY

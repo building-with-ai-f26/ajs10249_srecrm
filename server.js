@@ -65,6 +65,9 @@ app.get("/api/config", (req, res) => {
     supabasePublishableKey: access.enabled ? process.env.SUPABASE_PUBLISHABLE_KEY : "", // public by design; RLS protects data
     googleDomain: access.enabled ? access.googleDomain : "", // set: show only "Sign in with Google"
     googleHd: access.enabled ? access.googleHd : "",
+    // "Not on the list? Email the admin": who gets access requests (Render env, not in the repo).
+    accessRequestEmail: process.env.ACCESS_REQUEST_EMAIL || "",
+    accessRequestName: process.env.ACCESS_REQUEST_NAME || "an admin",
   });
 });
 

@@ -341,6 +341,33 @@
       </form>
     </section>
 
+    <!-- "Where do I start?": a guided finder. Matching runs in the browser on data already loaded. -->
+    <dialog id="finder" aria-labelledby="finder-title" style="max-width:720px;width:94vw;border:1px solid var(--line);border-radius:14px;padding:0">
+      <form id="finder-form" method="dialog" style="padding:18px 20px 8px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2 id="finder-title" style="margin:0">Where do I start?</h2>
+          <button type="button" class="link" data-close-finder aria-label="Close">✕ Close</button>
+        </div>
+        <p class="sub" style="margin-top:4px">Tell us who you'd like to meet. We'll suggest the best matches nobody has claimed yet.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <label>What kind of people or work?<br><input id="f-words" placeholder="e.g. acquisitions, hospitality, debt" style="width:100%"></label>
+          <label>Type of firm<br><select id="f-type" style="width:100%"><option value="">Any type</option></select></label>
+          <label>Title level<br><select id="f-level" style="width:100%">
+            <option value="">Any level</option>
+            <option value="junior">Associate / Analyst (easier to reach)</option>
+            <option value="mid">VP / Director</option>
+            <option value="senior">MD / Partner / Principal</option>
+            <option value="exec">CEO / Founder / C-suite</option>
+          </select></label>
+          <label>City (optional)<br><input id="f-city" placeholder="e.g. New York" style="width:100%"></label>
+        </div>
+        <label style="display:block;margin:10px 0"><input type="checkbox" id="f-alum"> Stern alumni only</label>
+        <button type="submit" class="btn" id="finder-go">Show my best matches</button>
+        <p id="finder-note" class="sub" role="status"></p>
+      </form>
+      <ol id="finder-results" style="margin:0;padding:0 20px 18px 40px"></ol>
+    </dialog>
+
     <!-- Home -->
     <section id="view-home" hidden>
       <div class="card hero">
@@ -349,7 +376,8 @@
           <h1>Find a firm, see who we know, reach out in a minute.</h1>
           <p>One place for SREC's sponsor pipeline: every firm, who's approved to contact, our sponsorship history, and every outreach — straight from the club's Google Sheet.</p>
           <div class="actions">
-            <a class="btn" href="#firms">Browse firms</a>
+            <button type="button" class="btn" data-open-finder>Where do I start?</button>
+            <a class="btn ghost" href="#firms">Browse firms</a>
             <a class="btn ghost" href="#dashboard">Dashboard</a>
           </div>
         </div>
@@ -464,6 +492,7 @@
           <input id="search" type="search" placeholder="Search a firm, person or title" autocomplete="off" aria-label="Search a firm, person or title">
         </div>
         <select id="type-filter" aria-label="Firm type"><option value="">All firm types</option></select>
+        <button type="button" class="btn small" data-open-finder>Where do I start?</button>
         <select id="owner-filter" aria-label="Assigned to"><option value="">Anyone's firms</option><option value="__none__">Unassigned firms</option></select>
       </div>
       <div class="chips" role="group" aria-label="Filter firms">
@@ -778,6 +807,96 @@
             <button type="button" class="btn ghost small" data-decide-request="${r.Id}" data-approve="0">Not now</button></li>`;
         }).join("")}</ul>`;
     }
+    // ---------- "Where do I start?" finder ----------
+    // Best-guess matching in the browser: no contact data is sent anywhere. Unclaimed contacts
+    // rank first; Chen-blocked and other people's Do Not Contact never show.
+    const TITLE_LEVELS = {
+      exec: /\b(ceo|cfo|coo|cio|cto|chief|founder|co-founder|president|chair(man|woman)?)\b/i,
+      senior: /managing director|\bpartner\b|\bprincipal\b|head of|\bmd\b|\bevp\b|\bsvp\b/i,
+      mid: /vice president|\bvp\b|\bdirector\b/i,
+      junior: /\bassociate\b|\banalyst\b|\bmanager\b|\bcoordinator\b/i,
+    };
+    function titleLevel(t) { return Object.keys(TITLE_LEVELS).find(k => TITLE_LEVELS[k].test(t || "")) || ""; }
+    function findMatches({ words, type, level, city, alum }) {
+      const terms = String(words || "").toLowerCase().split(/[\s,]+/).filter(w => w.length > 2);
+      const out = [];
+      for (const c of data.Contacts) {
+        if (c.Blocked) continue;
+        if (c.Owner && c.Owner === myName()) continue;               // already yours
+        if (c.Owner && c.Sharing === "dnc") continue;                 // owner handles it personally
+        const org = orgByName(c.Organization) || {};
+        if (alum && !isAlum(c)) continue;
+        if (type && org.Type !== type) continue;
+        const hay = { title: (c.Title || "").toLowerCase(), org: `${c.Organization || ""} ${org.Type || ""}`.toLowerCase() };
+        let score = 0;
+        const why = [];
+        const hits = terms.filter(w => hay.title.includes(w) || hay.org.includes(w));
+        if (terms.length && !hits.length) continue;
+        score += hits.length * 3;
+        if (hits.length) why.push(`matches “${hits.join(", ")}”`);
+        if (type) why.push(type);
+        if (isAlum(c)) { score += alum ? 0 : 2; why.push("Stern alum"); }
+        const lv = titleLevel(c.Title);
+        if (level) { if (lv === level) { score += 3; why.push("title level fits"); } else score -= 1; }
+        if (city && org.HQ_City && org.HQ_City.toLowerCase().includes(city.toLowerCase())) { score += 2; why.push(org.HQ_City); }
+        if (!c.Owner) { score += 4; why.push("nobody has claimed them"); }
+        else why.push(`owned by ${c.Owner}`);
+        if (!c.Status) score += 1;
+        if (!historyFor([c.Contact_ID]).length) { score += 1; why.push("no outreach yet"); }
+        out.push({ c, org, score, why });
+      }
+      return out.sort((a, b) => b.score - a.score || a.c.Name.localeCompare(b.c.Name)).slice(0, 12);
+    }
+    function renderFinder() {
+      const q = {
+        words: document.getElementById("f-words").value, type: document.getElementById("f-type").value,
+        level: document.getElementById("f-level").value, city: document.getElementById("f-city").value.trim(),
+        alum: document.getElementById("f-alum").checked,
+      };
+      const list = findMatches(q);
+      const note = [];
+      if (q.city && !data.Organizations.some(o => o.HQ_City)) note.push("Few firms have a city in the sheet yet, so city only nudges the ranking.");
+      note.push(list.length ? `Top ${list.length} matches. Claim the ones you'd like to reach out to.` : "No matches. Try fewer words, or Any type / Any level.");
+      document.getElementById("finder-note").textContent = note.join(" ");
+      document.getElementById("finder-results").innerHTML = list.map(({ c, org, why }) => `
+        <li style="padding:8px 0;border-top:1px solid var(--line)">
+          <button type="button" class="link" data-finder-open="${esc(c.Contact_ID)}"><strong>${esc(c.Name)}</strong></button>
+          <span class="sub"> · ${esc(orDash(c.Title))} · ${esc(c.Organization || "No firm")}${org.Type ? ` (${esc(org.Type)})` : ""}</span>
+          <div class="sub" style="font-size:12px">${esc(why.join(" · "))}</div>
+          ${!c.Owner && data.Source.canWrite ? `<button type="button" class="btn small" data-finder-claim="${esc(c.Contact_ID)}" style="margin-top:4px">Claim</button>` : ""}
+        </li>`).join("");
+      track("finder_searched", { has_words: Boolean(q.words), type: q.type, level: q.level, alum: q.alum, results: list.length });
+    }
+    document.addEventListener("click", async e => {
+      if (e.target.closest("[data-open-finder]")) {
+        const sel = document.getElementById("f-type");
+        if (sel.options.length === 1) {
+          const types = [...new Set(data.Organizations.map(o => o.Type).filter(Boolean))].sort();
+          sel.insertAdjacentHTML("beforeend", types.map(t => `<option>${esc(t)}</option>`).join(""));
+        }
+        document.getElementById("finder").showModal();
+        document.getElementById("f-words").focus();
+        track("finder_opened");
+        return;
+      }
+      if (e.target.closest("[data-close-finder]")) return document.getElementById("finder").close();
+      const open = e.target.closest("button[data-finder-open]");
+      if (open) { document.getElementById("finder").close(); return select("c:" + open.dataset.finderOpen); }
+      const claim = e.target.closest("button[data-finder-claim]");
+      if (claim) {
+        const who = myName();
+        if (!who) { toast('Pick your name in "I\'m" at the top first.', true); return; }
+        claim.disabled = true;
+        try {
+          await assign("contact", claim.dataset.finderClaim, who, "");
+          track("finder_claimed");
+          if (data.Claims) await reloadData();
+          renderFinder();
+        } catch { claim.disabled = false; }
+      }
+    });
+    document.getElementById("finder-form").addEventListener("submit", e => { e.preventDefault(); renderFinder(); });
+
     function relationshipsOf(c) { return (data.Relationships || []).filter(r => r.Contact_ID === c.Contact_ID); }
     function knowsText(c) {
       const names = [...new Set(relationshipsOf(c).map(r => r.Team_Member))];

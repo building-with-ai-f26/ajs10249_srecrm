@@ -8,6 +8,7 @@ const { createOrgProfiles } = require("./lib/orgProfile");
 const { createAccess } = require("./lib/access");
 const { TAGS, DECISIONS, withApprovals } = require("./lib/approvals");
 const { askHelp } = require("./lib/helpAssistant");
+const { STAGES, CLOSED, SETTABLE, withStages } = require("./lib/stages");
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODE = process.env.DATA_SOURCE || "sample";
@@ -142,7 +143,7 @@ app.post("/api/*", (req, res, next) => {
 // The raw Approval_Log stays on the server; each contact carries its current decisions instead.
 // Notes on decisions are for Chen, admins and approvers only.
 function filterForPerson(data, req) {
-  const { Approval_Log, ...rest } = data;
+  const { Approval_Log, Stage_Log, ...rest } = data; // raw logs stay server-side; contacts carry their stage
   if (!req.access) return rest;
   const seesNotes = SEES_APPROVAL_NOTES.includes(req.access.role);
   return {
@@ -159,6 +160,13 @@ function filterForPerson(data, req) {
         const s = req.access.sharing.get(c.Contact_ID) || {};
         const mine = req.access.requests.find(r => r.contact_id === c.Contact_ID && r.requester_name === req.access.name);
         out = { ...out, Sharing: s.sharing || "ask", Blocked: Boolean(s.blocked), My_Request: mine ? mine.status : "" };
+        // Closed in Supabase wins over the sheet (e.g. a stage row that hasn't been read yet).
+        if (s.closed_reason) out.Stage = s.closed_reason;
+        out.Closed = Boolean(s.closed_reason) || CLOSED.includes(out.Stage);
+        // Claims with no outreach since claiming: days left before the 30-day release.
+        if (s.claimed_at && s.owner_name && (!s.last_outreach_at || s.last_outreach_at < s.claimed_at)) {
+          out.Days_Left = Math.max(0, 30 - Math.floor((Date.now() - Date.parse(s.claimed_at)) / 86400000));
+        }
       }
       if (canWork(req, c.Contact_ID)) return out;
       const { Email, Phone, ...locked } = out;
@@ -178,7 +186,7 @@ function filterForPerson(data, req) {
 let cache = null;
 async function getData() {
   if (cache && Date.now() - cache.at < source.cacheMs) return cache.data;
-  const data = withApprovals(await source.read());
+  const data = withStages(withApprovals(await source.read()));
   cache = { data, at: Date.now() };
   return data;
 }
@@ -214,6 +222,7 @@ app.get("/api/data", async (req, res) => {
       return res.status(401).json({ error: "Sign in with Google to load the sheet.", signIn: "/auth/google" });
     }
     res.json({ ...filterForPerson(await getData(), req), Source: { mode: source.mode, canWrite: source.canWrite && !isChen(req) } });
+    housekeeping(req); // after the response, so the page never waits on it
   } catch (err) {
     sendSourceError(res, err, "Could not load data");
   }
@@ -320,6 +329,13 @@ app.post("/api/outreach", (req, res) => {
       if (!contact) return res.status(400).json({ error: "Unknown contact" });
       if (!canWork(req, contact.Contact_ID)) return forbidden(res);
       await source.appendOutreach(row, contact);
+      // Funnel: first outreach moves Unclaimed/Claimed to Contacted. A claim with outreach never expires.
+      if (["Unclaimed", "Claimed"].includes(contact.Stage)) {
+        await logStage(contact, "Contacted", row.Owner, "Outreach logged").catch(err => console.error("Stage log failed:", err.message));
+      }
+      if (req.access && req.access.claims) {
+        await access.rpc(req.access.token, "touch_contact", { cid: contact.Contact_ID }).catch(err => console.error("touch_contact failed:", err.message));
+      }
       cache = null;
       res.status(201).json(row);
     } catch (err) {
@@ -379,6 +395,11 @@ app.post("/api/assign", (req, res) => {
       } catch (err) {
         if (undo) await undo().catch(e => console.error("Could not undo owner change in Supabase:", e.message));
         throw err;
+      }
+      if (kind === "contact" && owner !== (previous || "")) {
+        const by = (req.access && req.access.name) || owner || "admin";
+        await logStage(record, owner ? "Claimed" : "Unclaimed", by, owner ? `Owner: ${owner}` : "Released")
+          .catch(err => console.error("Stage log failed:", err.message));
       }
       cache = null;
       res.json({ kind, key, owner, previous });
@@ -533,6 +554,106 @@ app.post("/api/tasks/done", (req, res) => {
   });
 });
 
+// ---------- Funnel stages, closing, the 30-day release and notification emails ----------
+function logStage(contact, stage, by, note) {
+  const now = new Date();
+  return source.addStages([{
+    Date: now.toLocaleDateString("en-CA"), Time: now.toTimeString().slice(0, 5),
+    Contact_ID: contact.Contact_ID, Contact: contact.Name, Stage: stage, Set_By: by || "", Note: note || "",
+  }]);
+}
+
+// The board site's own address, for links in emails.
+const siteUrl = req => process.env.PUBLIC_URL || `${req.protocol}://${req.get("host")}`;
+
+// Send an email from the connected Google account. Never fails the request: a missing gmail.send
+// permission or a bad address is logged, and the in-app notice still works.
+async function notify(to, subject, text) {
+  if (!to || !source.sendMail) return;
+  try {
+    await source.sendMail({ to, subject, text });
+  } catch (err) {
+    console.error(`Email to ${to.replace(/^(.).*@/, "$1…@")} failed:`, err.message);
+  }
+}
+
+// Owner (or admin) moves a contact along the funnel. Closing (No response / Not interested) also
+// releases it; with claims on, Supabase marks it closed so nobody can claim it until an admin reopens.
+app.post("/api/stage", (req, res) => {
+  if (!source.canWrite) return res.status(403).json({ error: "Editing is off while reading the Excel copy." });
+  const body = req.body || {};
+  const id = clean(body.Contact_ID, 20);
+  const stage = SETTABLE.includes(body.Stage) ? body.Stage : "";
+  const note = clean(body.Note, 200);
+  if (!id || !stage) return res.status(400).json({ error: "Pick a stage." });
+  queued(res, "Could not save the stage", async data => {
+    const c = data.Contacts.find(x => x.Contact_ID === id);
+    if (!c) return res.status(400).json({ error: "Unknown contact." });
+    const me = req.access ? req.access.name : "";
+    const isAdminReq = !req.access || req.access.role === "admin";
+    if (!isAdminReq && (!c.Owner || c.Owner !== me)) {
+      return res.status(403).json({ error: c.Owner ? `Only ${c.Owner} or an admin can change this contact's stage.` : "Claim this contact first." });
+    }
+    const by = me || "admin";
+    if (CLOSED.includes(stage)) {
+      if (req.access && req.access.claims) await access.rpc(req.access.token, "close_contact", { cid: id, reason: stage });
+      if (c.Owner) await source.setOwner("contact", id, "", c.Owner, [id, ...(c.Alt_IDs || [])]);
+    }
+    await logStage(c, stage, by, note);
+    cache = null;
+    res.json({ Contact_ID: id, Stage: stage, released: CLOSED.includes(stage) });
+  });
+});
+
+// Admin reopens a closed contact so it can be claimed again.
+app.post("/api/reopen", (req, res) => {
+  if (req.access && req.access.role !== "admin") return res.status(403).json({ error: "Only admins can reopen a closed contact." });
+  if (!source.canWrite) return res.status(403).json({ error: "Editing is off while reading the Excel copy." });
+  const id = clean((req.body || {}).Contact_ID, 20);
+  queued(res, "Could not reopen the contact", async data => {
+    const c = data.Contacts.find(x => x.Contact_ID === id);
+    if (!c) return res.status(400).json({ error: "Unknown contact." });
+    if (req.access && req.access.claims) await access.rpc(req.access.token, "reopen_contact", { cid: id });
+    await logStage(c, "Unclaimed", (req.access && req.access.name) || "admin", "Reopened");
+    cache = null;
+    res.json({ Contact_ID: id, Stage: "Unclaimed" });
+  });
+});
+
+// The daily check, run when someone opens the app (at most every 10 minutes server-wide):
+// release claims with no outreach after 30 days, and remind owners from day 23. The database
+// decides who's due and marks it in the same step, so nothing is released or emailed twice.
+let lastHousekeeping = 0;
+function housekeeping(req) {
+  if (!req.access || !req.access.claims || Date.now() - lastHousekeeping < 10 * 60 * 1000) return;
+  lastHousekeeping = Date.now();
+  const token = req.access.token;
+  const link = siteUrl(req);
+  (async () => {
+    const released = await access.rpc(token, "release_stale_claims", {}).catch(err => { console.error("Release check failed:", err.message); return []; });
+    const reminders = await access.rpc(token, "claim_reminders", {}).catch(err => { console.error("Reminder check failed:", err.message); return []; });
+    if (!(released || []).length && !(reminders || []).length) return;
+    const data = await getData();
+    const nameOf = id => (data.Contacts.find(c => c.Contact_ID === id) || {}).Name || id;
+    for (const r of released || []) {
+      const c = data.Contacts.find(x => x.Contact_ID === r.contact_id);
+      writeQueue = writeQueue.then(async () => {
+        try {
+          if (c && c.Owner === r.owner_name) await source.setOwner("contact", c.Contact_ID, "", r.owner_name, [c.Contact_ID, ...(c.Alt_IDs || [])]);
+          if (c) await logStage(c, "Unclaimed", "SRECRM", "Released after 30 days with no outreach");
+          cache = null;
+        } catch (err) { console.error("Sheet release failed:", err.message); }
+      });
+      await notify(r.owner_email, `SRECRM: ${nameOf(r.contact_id)} was released`,
+        `Hi ${r.owner_name},\n\nYour claim on ${nameOf(r.contact_id)} was released because no outreach was logged within 30 days. Anyone on the board can claim them now.\n\n${link}\n`);
+    }
+    for (const r of reminders || []) {
+      await notify(r.owner_email, `SRECRM: your claim on ${nameOf(r.contact_id)} expires in ${r.days_left} days`,
+        `Hi ${r.owner_name},\n\nYou claimed ${nameOf(r.contact_id)} but haven't logged any outreach yet. Reach out and log it in SRECRM within ${r.days_left} days, or the contact goes back to the board.\n\n${link}\n`);
+    }
+  })().catch(err => console.error("Housekeeping failed:", err.message));
+}
+
 // ---------- Admin cleanup: delete an outreach entry ----------
 // Admins only. The row is copied to Outreach_Deleted (so it can be put back), then cleared in
 // Outreach_Log. Localhost without sign-in counts as admin, like every other route there.
@@ -567,6 +688,7 @@ function claimsRoute(handler) {
     try {
       await handler(req, res, req.access.token);
     } catch (err) {
+      if (res.headersSent) return console.error("After-response step failed:", err.message); // e.g. the email
       if (err.userMessage) return res.status(400).json({ error: err.userMessage });
       console.error("Sharing action failed:", err.message);
       res.status(503).json({ error: "Could not save that right now. Try again in a minute." });
@@ -588,14 +710,26 @@ app.post("/api/request-access", claimsRoute(async (req, res, token) => {
   if (!id) return res.status(400).json({ error: "Pick a contact." });
   const owner = await access.rpc(token, "request_access", { cid: id });
   res.status(201).json({ Contact_ID: id, Owner: owner });
+  // Tell the owner by email (after responding; a failed email never blocks the request).
+  const email = await access.rpc(token, "owner_email", { cid: id }).catch(() => null);
+  const c = (await getData()).Contacts.find(x => x.Contact_ID === id);
+  await notify(email, `SRECRM: ${req.access.name} asked to reach ${c ? c.Name : "one of your contacts"}`,
+    `Hi ${owner},\n\n${req.access.name} would like to reach out to ${c ? c.Name : "one of your contacts"}${c && c.Organization ? ` (${c.Organization})` : ""}.\nApprove or decline on the SRECRM Home page:\n\n${siteUrl(req)}\n`);
 }));
 
 app.post("/api/requests/decide", claimsRoute(async (req, res, token) => {
   const id = Number((req.body || {}).Id);
   const approve = (req.body || {}).Approve === true;
   if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: "Unknown request." });
-  await access.rpc(token, "decide_request", { request_id: id, approve });
+  const requesterEmail = await access.rpc(token, "decide_request", { request_id: id, approve });
   res.json({ Id: id, Approved: approve });
+  const r = req.access.requests.find(x => x.id === id);
+  const c = r && (await getData()).Contacts.find(x => x.Contact_ID === r.contact_id);
+  const who = c ? c.Name : "the contact you asked about";
+  await notify(typeof requesterEmail === "string" ? requesterEmail : "", `SRECRM: ${req.access.name} ${approve ? "approved" : "declined"} your request for ${who}`,
+    approve
+      ? `Good news: ${req.access.name} approved your request. ${who}'s email now shows on their SRECRM page. Remember to log your outreach.\n\n${siteUrl(req)}\n`
+      : `${req.access.name} would rather handle ${who} for now. Try "Where do I start?" in SRECRM for other people to reach.\n\n${siteUrl(req)}\n`);
 }));
 
 // ---------- Chen Institute approvals ----------

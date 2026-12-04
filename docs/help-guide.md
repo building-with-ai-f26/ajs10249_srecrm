@@ -17,7 +17,7 @@ Everything lives in the club's Google Sheet; the app reads it and writes outreac
 
 ## Tabs
 - **Home**: the "Where do I start?" button, requests waiting for you, and club totals.
-- **Dashboard**: pipeline numbers and recent outreach.
+- **Dashboard**: the funnel (how many contacts are at each stage), pipeline numbers and recent outreach.
 - **Firms & Outreach**: search firms, people and titles; filter by firm type or "Nobody's on it";
   open a firm to see its people, sponsorship history, a short web profile and outreach history.
 - **Tasks**: to-dos assigned to board members. Checking one off can log it as outreach.
@@ -36,7 +36,26 @@ SRECRM focuses on New York, so there is no city filter.
 - To claim: open an unowned contact and click **Claim** (admins see **I'll reach out**). The email
   appears right away and the sheet's Owner column is updated.
 - You can own up to **30** contacts at a time. To free one up, click **Release** next to your name.
-- You can't claim someone another member owns, or someone the Chen Institute asked us not to contact.
+- You can't claim someone another member owns, someone the Chen Institute asked us not to contact,
+  or a closed contact (No response / Not interested).
+- **30-day rule:** if you claim someone and log no outreach within 30 days, the claim is released so
+  someone else can try. You get an email reminder about a week before (around day 23), and the
+  contact page says how many days are left. Logging any outreach keeps the claim.
+
+## Funnel stages
+Every contact has a stage, shown as a badge and in a **Stage** box on the contact page with a
+suggested next step:
+- **Unclaimed**: nobody owns them. **Claimed**: you own them, no outreach yet.
+- **Contacted**: outreach logged (set automatically when you log outreach).
+- **Interested**: they replied positively. **Engaged**: they've come to an event, spoken, or are talking sponsorship.
+- **No response** / **Not interested**: closed. Marking either releases the contact and nobody can
+  claim it again unless an admin clicks **Reopen**.
+The owner (or an admin) changes the stage with the buttons in the Stage box. Follow up once after
+about 2 weeks with no reply before marking No response.
+
+## Chen Relationship tab
+Firm and contact pages have **Overview** and **Chen Relationship** tabs. Chen Relationship shows any
+Chen Institute restriction: people they asked us not to contact, and firms we shouldn't ask for sponsorship.
 
 ## Sharing your contacts
 On a contact you own, pick who else may reach them:
@@ -67,7 +86,7 @@ outreach. A firm can have its own owner, separate from its contacts.
 ## Admins (AJ Spagnuolo, Zakariya Al-Haffar, Hamza Shallwani)
 Admins can change any contact's owner and sharing (for example, to mark a personal contact), approve
 or decline any request, delete outreach entries (a copy is kept in the sheet's Outreach_Deleted
-tab), and add new board members. Ask an admin when something is stuck.
+tab), reopen closed contacts, and add new board members. Ask an admin when something is stuck.
 
 ## Rules of the road
 - Don't contact anyone marked by the Chen Institute as do not contact.
@@ -75,6 +94,9 @@ tab), and add new board members. Ask an admin when something is stuck.
 - Personal contacts: claim them and set **Do Not Contact**, or ask an admin.
 - Contact details stay in the club's sheet. Don't copy lists out of SRECRM.
 
+## Emails you may get
+SRECRM emails you when someone asks for one of your contacts, when your request is approved or
+declined, and when a claim is about to be released or was released.
+
 ## Coming soon
-Funnel stages with suggested next steps, a "Not interested" button, reminders before an unused claim
-is released after 30 days, and email notifications for requests.
+The Chen Institute's full do-not-contact list (loaded into SRECRM by an admin).

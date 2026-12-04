@@ -519,8 +519,8 @@
       <div class="chips" role="group" aria-label="Filter firms">
         <button type="button" class="chip" data-filter="all" aria-pressed="true">All firms</button>
         <button type="button" class="chip" data-filter="sponsors" aria-pressed="false">Sponsors</button>
-        <button type="button" class="chip" data-filter="approved" aria-pressed="false">Has approved contacts</button>
-        <button type="button" class="chip" data-filter="sponsorship" aria-pressed="false">Sponsorship-approved contacts</button>
+        <button type="button" class="chip" data-filter="approved" aria-pressed="false">Has open contacts</button>
+        <button type="button" class="chip" data-filter="sponsorship" aria-pressed="false">Interested or engaged</button>
         <button type="button" class="chip" data-filter="unclaimed" aria-pressed="false">Nobody's on it</button>
       </div>
       <p id="stats"></p>
@@ -753,8 +753,10 @@
     function decisionOf(c, tag) { return ((c.Approvals || {})[tag] || {}).Decision || ""; }
     function sponsorshipOK(c) { return decisionOf(c, "Sponsorship") === "Yes"; }
     function sponsorshipBadge(c) { return sponsorshipOK(c) ? badge("Sponsorship OK", "info") : ""; }
-    function canApprove() { return Boolean(data.Me && data.Me.canApprove); }
-    function seesApprovals() { return Boolean(data.Me && ["chen", "admin", "approver", "podmate"].includes(data.Me.role)); }
+    // The Chen reviewer role and Approvals tab are retired (Dec 4): Chen restrictions now come from
+    // their do-not-contact list. The code stays dormant until that intake replaces it.
+    function canApprove() { return false; }
+    function seesApprovals() { return false; }
     function readOnlyReason() {
       return data.Source.mode === "xlsx" ? "Logging is off while reading the Excel copy." : "Your account can view the CRM but not edit it.";
     }
@@ -1035,7 +1037,7 @@
       document.getElementById("dash-tiles").innerHTML =
         tile(data.Organizations.filter(isSponsor).length, "current sponsors") +
         tile(pipeline, "prospects & in discussion") +
-        tile(data.Contacts.filter(isApproved).length, "approved contacts") +
+        tile(data.Contacts.filter(c => ["Interested", "Engaged"].includes(c.Stage)).length, "interested or engaged") +
         tile(data.Outreach_Log.filter(r => r.Date >= since).length, "outreach, last 30 days");
       renderTeamPanel(since);
     }
@@ -1050,10 +1052,11 @@
         tasks: openTasks().filter(t => t.Assigned_To === name).length,
       })).sort((a, b) => (b.firms + b.contacts + b.tasks + b.outreach) - (a.firms + a.contacts + a.tasks + a.outreach) || a.name.localeCompare(b.name));
       const unclaimed = data.Organizations.filter(isUnclaimed);
-      const unclaimedApproved = unclaimed.filter(o => contactsOf(o).some(isApproved)).length;
+      const unclaimedApproved = unclaimed.filter(o => contactsOf(o).some(isOpenContact)).length;
       document.getElementById("team-panel").innerHTML = `
+        ${renderFunnelCounts()}
         <h3>Who's reaching out</h3>
-        <p><strong>${unclaimed.length} of ${data.Organizations.length} firms</strong> have nobody on them${unclaimedApproved ? `, including ${unclaimedApproved} with approved contacts` : ""}.
+        <p><strong>${unclaimed.length} of ${data.Organizations.length} firms</strong> have nobody on them${unclaimedApproved ? `, including ${unclaimedApproved} with open contacts` : ""}.
           <button type="button" class="btn small" id="go-unclaimed" style="margin-left:6px">Pick one up →</button></p>
         <table class="team-table">
           <thead><tr><th>Team member</th><th class="n">Firms</th><th class="n">Contacts</th><th class="n">Open tasks</th><th class="n">Outreach (30 days)</th></tr></thead>
@@ -1078,8 +1081,8 @@
       if (who && who !== "__none__" && o.Owner !== who && !people.some(c => c.Owner === who)) return false;
       if (firmFilter === "sponsors" && !isSponsor(o)) return false;
       if (firmFilter === "unclaimed" && !isUnclaimed(o)) return false;
-      if (firmFilter === "approved" && !people.some(isApproved)) return false;
-      if (firmFilter === "sponsorship" && !people.some(sponsorshipOK)) return false;
+      if (firmFilter === "approved" && !people.some(isOpenContact)) return false;
+      if (firmFilter === "sponsorship" && !people.some(c => ["Interested", "Engaged"].includes(c.Stage))) return false;
       if (!q) return true;
       return `${o.Org_Name} ${o.Type} ${o.HQ_City}`.toLowerCase().includes(q) ||
         people.some(c => `${c.Name} ${c.Title}`.toLowerCase().includes(q));
@@ -1087,7 +1090,7 @@
 
     function firmItem(o) {
       const people = contactsOf(o);
-      const approved = people.filter(isApproved).length;
+      const approved = people.filter(isOpenContact).length;
       return `<li><button type="button" data-key="o:${esc(o.Org_Name)}" class="${"o:" + o.Org_Name === selectedKey ? "selected" : ""}">
         <span class="avatar org" aria-hidden="true">${esc(initials(o.Org_Name))}</span>
         <span class="item-text">
@@ -1096,7 +1099,7 @@
         </span>
         <span class="item-badges">
           ${isSponsor(o) ? badge("Sponsor", "good") : badge(o.Sponsor_Status)}
-          ${approved ? badge(`${approved} approved`, "brand") : ""}
+          ${approved ? badge(`${approved} open`, "brand") : ""}
         </span>
       </button></li>`;
     }
@@ -1127,7 +1130,7 @@
       if (people.length) html += `<li class="group">People (${people.length})</li>` + people.map(personItem).join("");
       list.innerHTML = html || '<li><p class="empty" style="padding:10px 12px;margin:0">No matches.</p></li>';
       document.getElementById("stats").textContent =
-        `Showing ${firms.length} of ${data.Organizations.length} firms · ${data.Contacts.filter(isApproved).length} approved contacts overall` +
+        `Showing ${firms.length} of ${data.Organizations.length} firms · ${data.Contacts.filter(isOpenContact).length} open contacts to claim` +
         (data.Duplicates && data.Duplicates.rows ? ` · ${data.Duplicates.rows} duplicate contact rows merged` : "");
     }
 
@@ -1151,7 +1154,7 @@
           <span class="sub"> · ${esc(orDash(c.Title))}</span>
         </div>
         <div class="badges" style="margin:0;grid-column:2">
-          ${approvalBadge(c)} ${sponsorshipBadge(c)} ${isAlum(c) ? badge("Stern alum", "brand") : ""} ${badge(c.Status)}
+          ${stageBadge(c)} ${c.Blocked ? badge("Chen: do not contact", "bad") : ""} ${isAlum(c) ? badge("Stern alum", "brand") : ""} ${badge(c.Status)}
         </div>
         <div class="owner-row" style="grid-column:2;margin-top:4px">Owner ${contactOwner(c, org)}
           ${knowsText(c) ? `<span class="knows">· ${esc(knowsText(c))}</span>` : ""}</div>
@@ -1211,19 +1214,22 @@
     }
 
     function renderOrg(o) {
-      const people = contactsOf(o).slice().sort((a, b) => (isApproved(b) - isApproved(a)) || a.Name.localeCompare(b.Name));
-      const approved = people.filter(isApproved).length;
+      const isOpen = c => c.Stage === "Unclaimed" && !c.Blocked && !c.Closed;
+      const people = contactsOf(o).slice().sort((a, b) => (isOpen(b) - isOpen(a)) || a.Name.localeCompare(b.Name));
+      const open = people.filter(isOpen).length;
       loadProfile(o);
       return `
         <div class="kind">Firm</div>
         <h2>${esc(o.Org_Name)}</h2>
         <div class="sub">${esc(joinSub(o.Type, o.HQ_City))}${o.Website ? ` · <a class="plain" href="${esc(o.Website)}" target="_blank" rel="noopener noreferrer">website ↗</a>` : ""}</div>
         <div class="owner-row">Firm owner ${assignSelect("firm", o.Org_Name, o.Owner, `Owner of ${o.Org_Name}`)}</div>
+        ${detailTabs()}
+        ${detailTab === "chen" ? renderChenOrg(o) : `
         <div class="answers">
           <div class="answer"><div class="q">Sponsor?</div>${sponsorAnswer(o)}</div>
-          <div class="answer"><div class="q">Approved to contact?</div>
-            ${approved ? `<div class="a yes">${approved} of ${people.length}</div><div class="note">contacts approved</div>`
-                       : `<div class="a no">None yet</div><div class="note">${people.length} contact${people.length === 1 ? "" : "s"} on file</div>`}
+          <div class="answer"><div class="q">Open to claim?</div>
+            ${open ? `<div class="a yes">${open} of ${people.length}</div><div class="note">nobody has claimed them</div>`
+                   : `<div class="a no">None open</div><div class="note">${people.length} contact${people.length === 1 ? "" : "s"} on file</div>`}
           </div>
         </div>
         <h3>What they do</h3>
@@ -1232,7 +1238,7 @@
         ${people.length ? `<ul class="people">${people.map(c => personCard(c, o)).join("")}</ul>` : '<p class="empty">No contacts at this firm yet.</p>'}
         ${renderActivity(historyFor(people.map(c => c.Contact_ID)),
           openTasks().filter(t => t.Org_Name === o.Org_Name || people.some(c => c.Contact_ID === t.Contact_ID)),
-          { Org_Name: o.Org_Name }, true)}`;
+          { Org_Name: o.Org_Name }, true)}`}`;
     }
 
     // ---------- Contact detail ----------
@@ -1287,8 +1293,11 @@
         <div class="kind" style="margin-top:8px">Contact</div>
         <h2>${esc(c.Name)}</h2>
         <div class="sub">${esc(joinSub(c.Title, c.Organization))}</div>
-        <div class="badges">${approvalBadge(c)} ${sponsorshipBadge(c)} ${isAlum(c) ? badge("Stern alum", "brand") : ""} ${badge(c.Status)} ${org && isSponsor(org) ? badge("Firm is a sponsor", "good") : ""}</div>
+        <div class="badges">${stageBadge(c)} ${c.Blocked ? badge("Chen: do not contact", "bad") : ""} ${isAlum(c) ? badge("Stern alum", "brand") : ""} ${badge(c.Status)} ${org && isSponsor(org) ? badge("Firm is a sponsor", "good") : ""}</div>
+        ${detailTabs()}
+        ${detailTab === "chen" ? renderChenContact(c) : `
         <div class="badges" style="margin-top:14px">${contactActions(c, org).replace(/<button[^>]*data-key[^>]*>Log outreach<\/button>/, "")}</div>
+        ${renderFunnel(c)}
         <dl>
           <dt>Owner</dt><dd class="owner-row" style="margin:0">${contactOwner(c, org)}</dd>
           ${org ? `<dt>Firm owner</dt><dd>${esc(orDash(org.Owner))}</dd>` : ""}
@@ -1298,7 +1307,115 @@
         ${renderEngagement(c)}
         ${renderLogForm(c)}
         ${renderActivity(null, openTasks().filter(t => t.Contact_ID === c.Contact_ID),
-          { Contact_ID: c.Contact_ID }, false)}`;
+          { Contact_ID: c.Contact_ID }, false)}`}`;
+    }
+
+    // ---------- Funnel stages (lib/stages.js) ----------
+    const isOpenContact = c => c.Stage === "Unclaimed" && !c.Blocked && !c.Closed;
+    const FUNNEL = ["Unclaimed", "Claimed", "Contacted", "Interested", "Engaged", "No response", "Not interested"];
+    function renderFunnelCounts() {
+      const n = st => data.Contacts.filter(c => c.Stage === st).length;
+      const max = Math.max(1, ...FUNNEL.map(n));
+      return `<h3>Funnel</h3>
+        <table class="team-table" style="margin-bottom:18px"><tbody>${FUNNEL.map(st => `<tr>
+          <td style="width:130px">${stageBadge({ Stage: st })}</td>
+          <td><div style="height:10px;border-radius:5px;background:var(--brand,#57068c);opacity:${["No response", "Not interested"].includes(st) ? .35 : .85};width:${Math.max(2, 100 * n(st) / max)}%"></div></td>
+          <td style="width:50px;text-align:right"><strong>${n(st)}</strong></td></tr>`).join("")}</tbody></table>`;
+    }
+    const STAGE_TONES = { Unclaimed: "", Claimed: "info", Contacted: "warn", Interested: "good", Engaged: "good", "No response": "bad", "Not interested": "bad" };
+    const NEXT_STEP = {
+      Unclaimed: "Claim them to see their email and reach out.",
+      Claimed: "Send a short first email or LinkedIn note, then log it here.",
+      Contacted: "No reply after 2 weeks? Follow up once. Still nothing after that? Mark No response.",
+      Interested: "Invite them to an upcoming SREC event or panel.",
+      Engaged: "They've engaged with the club. Ask about sponsorship when the time is right.",
+      "No response": "Closed after no reply. An admin can reopen it later.",
+      "Not interested": "Closed: they're not interested. Don't reach out again.",
+    };
+    function stageBadge(c) { return c.Stage ? badge(c.Stage, STAGE_TONES[c.Stage]) : ""; }
+    function canSetStage(c) {
+      if (!data.Source.canWrite) return false;
+      return !data.Me || isAdmin() || (c.Owner && c.Owner === myName());
+    }
+    function renderFunnel(c) {
+      if (!c.Stage) return "";
+      const closed = ["No response", "Not interested"].includes(c.Stage);
+      let tip = NEXT_STEP[c.Stage] || "";
+      if (c.Stage === "Contacted" && c.Last_Outreach) {
+        const days = Math.floor((Date.now() - Date.parse(c.Last_Outreach)) / 86400000);
+        if (days >= 14) tip = `Last outreach was ${days} days ago: time for one follow-up, or mark No response.`;
+      }
+      const expiring = c.Days_Left != null && c.Owner === myName()
+        ? `<p class="sub" style="color:var(--bad,#b42318);margin:6px 0 0">Log outreach within ${c.Days_Left} day${c.Days_Left === 1 ? "" : "s"} or this claim is released.</p>` : "";
+      const buttons = canSetStage(c) && !closed && c.Owner
+        ? ["Interested", "Engaged", "No response", "Not interested"].filter(s => s !== c.Stage)
+          .map(s => `<button type="button" class="btn ${["No response", "Not interested"].includes(s) ? "ghost " : ""}small" data-stage="${esc(s)}" data-stage-for="${esc(c.Contact_ID)}">${esc(s)}</button>`).join(" ")
+        : "";
+      const reopen = closed && (isAdmin() || !data.Me) && data.Source.canWrite
+        ? `<button type="button" class="btn ghost small" data-reopen="${esc(c.Contact_ID)}">Reopen</button>` : "";
+      return `<div class="card" style="padding:12px 14px;margin:14px 0 4px;box-shadow:none">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><strong>Stage</strong> ${stageBadge(c)}
+          ${c.Stage_Date ? `<span class="sub" style="font-size:12px">since ${esc(c.Stage_Date)}${c.Stage_By ? " · " + esc(c.Stage_By) : ""}</span>` : ""}</div>
+        <p style="margin:6px 0 0"><strong>Next step:</strong> ${esc(tip)}</p>${expiring}
+        ${buttons || reopen ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${buttons}${reopen}</div>` : ""}
+      </div>`;
+    }
+    document.addEventListener("click", async e => {
+      const st = e.target.closest("button[data-stage]");
+      const ro = e.target.closest("button[data-reopen]");
+      if (!st && !ro) return;
+      if (st) {
+        const stage = st.dataset.stage;
+        const c = data.Contacts.find(x => x.Contact_ID === st.dataset.stageFor);
+        if (["No response", "Not interested"].includes(stage)
+          && !confirm(`Mark ${c ? c.Name : "this contact"} as "${stage}"?\n\nThis closes the contact and releases it: you stop owning it, and nobody else can claim it unless an admin reopens it.`)) return;
+        st.disabled = true;
+        try {
+          await postJSON("/api/stage", { Contact_ID: st.dataset.stageFor, Stage: stage });
+          track("stage_set", { stage });
+          toast(`Marked ${stage}.`);
+          await reloadData();
+        } catch (err) { toast(err.message, true); st.disabled = false; }
+        return;
+      }
+      ro.disabled = true;
+      try {
+        await postJSON("/api/reopen", { Contact_ID: ro.dataset.reopen });
+        track("contact_reopened");
+        toast("Reopened. Anyone can claim it now.");
+        await reloadData();
+      } catch (err) { toast(err.message, true); ro.disabled = false; }
+    });
+
+    // ---------- Overview / Chen Relationship tabs on firm and contact pages ----------
+    let detailTab = "overview";
+    let lastDetailKey = "";
+    function detailTabs() {
+      const b = (id, label) => `<button type="button" class="chip" data-detail-tab="${id}" aria-pressed="${detailTab === id}">${label}</button>`;
+      return `<div class="chips" style="margin:12px 0 4px">${b("overview", "Overview")} ${b("chen", "Chen Relationship")}</div>`;
+    }
+    document.getElementById("detail").addEventListener("click", e => {
+      const t = e.target.closest("button[data-detail-tab]");
+      if (!t) return;
+      detailTab = t.dataset.detailTab;
+      renderDetail();
+    });
+    function renderChenContact(c) {
+      if (c.Blocked) {
+        return `<h3>Chen Institute</h3><p>${badge("Do not contact", "bad")}</p>
+          <p>The Chen Institute asked us not to contact ${esc(c.Name)}. Nobody on the board can claim them or log outreach.</p>`;
+      }
+      return `<h3>Chen Institute</h3>
+        <p class="empty">No Chen Institute restriction on file for ${esc(c.Name)}.</p>
+        <p class="sub">When the Chen Institute sends its do-not-contact list, any restriction on this person (or their firm) shows here.</p>`;
+    }
+    function renderChenOrg(o) {
+      const blocked = contactsOf(o).filter(c => c.Blocked);
+      return `<h3>Chen Institute</h3>
+        <p class="empty">No do-not-solicit restriction on file for ${esc(o.Org_Name)}.</p>
+        ${blocked.length ? `<p><strong>People here the Chen Institute asked us not to contact:</strong></p>
+          <ul>${blocked.map(c => `<li><button type="button" class="link" data-key="c:${esc(c.Contact_ID)}">${esc(c.Name)}</button></li>`).join("")}</ul>` : ""}
+        <p class="sub">When the Chen Institute sends its list, firm restrictions (no sponsorship asks) show here.</p>`;
     }
 
     // Club engagement: past and upcoming SREC events (spoke, attended, registered) and outreach, newest first.
@@ -1325,6 +1442,7 @@
     function renderDetail() {
       const panel = document.getElementById("detail");
       if (!selectedKey) return;
+      if (selectedKey !== lastDetailKey) { detailTab = "overview"; lastDetailKey = selectedKey; } // new page opens on Overview
       const id = selectedKey.slice(2);
       if (selectedKey.startsWith("c:")) {
         // Old links to a duplicate row's ID open the merged person.
@@ -1901,6 +2019,8 @@
         const record = kind === "firm" ? orgByName(key) : data.Contacts.find(c => c.Contact_ID === key);
         if (record) record.Owner = owner;
         track("owner_assigned", { kind, cleared: !owner, self_claim: Boolean(owner && owner === me) });
+        // Contacts: reload so the funnel stage (and sharing) reflect the claim or release.
+        if (kind === "contact") { await reloadData(); toast(owner ? `Assigned to ${owner}. Saved to the sheet.` : "Unassigned. Saved to the sheet."); return; }
         const panel = document.getElementById("detail");
         const scroll = panel.scrollTop; // stay put when assigning someone far down the list
         renderResults();

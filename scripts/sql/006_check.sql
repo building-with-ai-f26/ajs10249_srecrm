@@ -51,13 +51,14 @@ begin
   perform public.claim_contact('T6-CLOSE');
   out := out || E'\n' || 'ok   after an admin reopens, B can claim it';
 
+  -- Same order as the app (housekeeping in server.js): release stale claims first, then reminders.
+  select count(*) into n from public.release_stale_claims() r where r.contact_id like 'T6-%';
+  out := out || E'\n' || case when n = 1 then 'ok  ' else 'FAIL (' || n || ')' end || ' exactly one stale claim released (31 days, no outreach)';
+
   select count(*) into n from public.claim_reminders() r where r.contact_id like 'T6-%';
   out := out || E'\n' || case when n = 1 then 'ok  ' else 'FAIL (' || n || ')' end || ' one reminder due (day 24, no outreach)';
   select count(*) into n from public.claim_reminders() r where r.contact_id like 'T6-%';
   out := out || E'\n' || case when n = 0 then 'ok  ' else 'FAIL' end || ' the reminder is not sent twice';
-
-  select count(*) into n from public.release_stale_claims() r where r.contact_id like 'T6-%';
-  out := out || E'\n' || case when n = 1 then 'ok  ' else 'FAIL (' || n || ')' end || ' exactly one stale claim released (31 days, no outreach)';
 
   execute 'reset role';
   select count(*) into n from public.contact_access where contact_id in ('T6-OLD-WORKED', 'T6-LEGACY') and owner_name = a_name;

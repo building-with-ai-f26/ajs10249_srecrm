@@ -114,7 +114,7 @@ const actingAs = req => (isPodmate(req) && req.get("x-act-as") === "chen" ? "che
 const isChen = req => Boolean(req.access && (req.access.role === "chen" || (isPodmate(req) && actingAs(req) === "chen")));
 const SEES_APPROVAL_NOTES = ["chen", "admin", "approver", "podmate"];
 app.post("/api/*", (req, res, next) => {
-  if (isChen(req) && req.path !== "/api/approvals") {
+  if (isChen(req) && req.path !== "/api/approvals" && req.path !== "/api/approvals/note") {
     return res.status(403).json({ error: "Chen Institute accounts can review and approve, but not edit the CRM." });
   }
   next();
@@ -501,6 +501,41 @@ app.post("/api/approvals", (req, res) => {
       }
     }
     res.status(201).json({ saved: rows.length, tag, decision, warning });
+  });
+});
+
+// Who may change or delete the note on a decision: admins, any note; Chen reviewers, their own.
+// (Localhost without sign-in: everyone, as with every other route there.)
+function canEditApprovalNote(req, a) {
+  if (!req.access) return true;
+  if (req.access.role === "admin") return true;
+  return isChen(req) && Boolean(a.By) && a.By === (req.access.name || req.access.email);
+}
+
+// Change or clear (Note "") the note on a contact's current decision for one tag.
+// Only the Note cell changes: the decision, date and reviewer stay as they were.
+app.post("/api/approvals/note", (req, res) => {
+  if (!source.canWrite) return res.status(403).json({ error: "Editing is off while reading the Excel copy." });
+  const body = req.body || {};
+  const id = clean(body.Contact_ID, 20);
+  const tag = TAGS.includes(body.Tag) ? body.Tag : "";
+  const note = clean(body.Note, 300);
+  if (!id || !tag) return res.status(400).json({ error: "Pick a contact and Outreach or Sponsorship." });
+
+  queued(res, "Could not save the note", async data => {
+    const c = data.Contacts.find(x => x.Contact_ID === id);
+    const a = c && c.Approvals && c.Approvals[tag];
+    if (!a || a.From !== "app" || !a.Row) return res.status(404).json({ error: "There's no note on that decision. Refresh the page." });
+    if (!canEditApprovalNote(req, a)) {
+      return res.status(403).json({ error: "Only an admin, or the reviewer who wrote this note, can change it." });
+    }
+    await source.updateApprovalNote(a.Row, note, cur => {
+      if (cur.Tag !== tag || cur.Decided_By !== a.By || (cur.Note || "") !== (a.Note || "")) {
+        throw new ConflictError("That decision changed in the sheet. Refresh and try again.");
+      }
+    });
+    cache = null;
+    res.json({ Contact_ID: id, Tag: tag, Note: note });
   });
 });
 

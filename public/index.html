@@ -1273,8 +1273,32 @@
           <button type="button" class="y" data-decide="${tag}|Yes" aria-pressed="${d === "Yes"}"${off}>Yes</button>
           <button type="button" class="n" data-decide="${tag}|No" aria-pressed="${d === "No"}"${off}>No</button>
         </div>
-        <div class="decided">${esc(when)}${a.Note ? ` · “${esc(a.Note)}”` : ""}</div>
+        ${editingNote === `${c.Contact_ID}|${tag}`
+          ? `<div class="decided">${esc(when)}</div>
+             <div class="appr-note-edit"><input type="text" maxlength="300" data-note-edit value="${esc(a.Note)}" aria-label="Edit ${tag.toLowerCase()} note for ${esc(c.Name)}" style="width:100%">
+             <button type="button" class="link" data-note-save="${tag}" style="font-size:12px">Save</button>
+             <button type="button" class="link" data-note-cancel style="font-size:12px">Cancel</button></div>`
+          : `<div class="decided">${esc(when)}${a.Note ? ` · “${esc(a.Note)}”` : ""}${a.Note && canEditNote(a)
+            ? ` <button type="button" class="link" data-note-edit-open="${tag}" style="font-size:11.5px">edit</button> <button type="button" class="link" data-note-delete="${tag}" style="font-size:11.5px">delete</button>` : ""}</div>`}
       </div>`;
+    }
+
+    // Admins may change or delete any decision note; Chen reviewers only the ones they wrote.
+    // The server checks the same rule.
+    function canEditNote(a) {
+      const me = data.Me;
+      if (!me) return true; // localhost without sign-in
+      if (me.role === "admin") return true;
+      return canApprove() && Boolean(a.By) && a.By === (me.name || me.email);
+    }
+    let editingNote = ""; // "Contact_ID|Tag" while a note is being edited
+
+    async function saveNote(id, tag, note) {
+      await postJSON("/api/approvals/note", { Contact_ID: id, Tag: tag, Note: note });
+      track(note ? "approval_note_edited" : "approval_note_deleted", { tag });
+      editingNote = "";
+      toast(note ? "Note updated." : "Note deleted.");
+      await reloadData();
     }
 
     function apprRow(c) {
@@ -1394,6 +1418,28 @@
         renderApprovals();
         const input = document.querySelector(`#appr-list input[data-note="${CSS.escape(id)}"]`);
         if (input) input.focus();
+        return;
+      }
+      const editOpen = e.target.closest("button[data-note-edit-open]");
+      if (editOpen) {
+        editingNote = `${editOpen.closest("[data-row]").dataset.row}|${editOpen.dataset.noteEditOpen}`;
+        renderApprovals();
+        const input = document.querySelector("#appr-list input[data-note-edit]");
+        if (input) input.focus();
+        return;
+      }
+      if (e.target.closest("button[data-note-cancel]")) { editingNote = ""; return renderApprovals(); }
+      const noteSave = e.target.closest("button[data-note-save]");
+      const noteDel = e.target.closest("button[data-note-delete]");
+      if (noteSave || noteDel) {
+        const id = (noteSave || noteDel).closest("[data-row]").dataset.row;
+        const tag = noteSave ? noteSave.dataset.noteSave : noteDel.dataset.noteDelete;
+        let note = "";
+        if (noteSave) note = noteSave.closest(".appr-note-edit").querySelector("input").value.trim();
+        else if (!confirm(`Delete the ${tag.toLowerCase()} note? The Yes/No decision stays.`)) return;
+        (noteSave || noteDel).disabled = true;
+        try { await saveNote(id, tag, note); }
+        catch (err) { toast(err.message, true); (noteSave || noteDel).disabled = false; }
         return;
       }
       const one = e.target.closest("button[data-decide]");

@@ -31,6 +31,7 @@ One job: let a board member find a firm or contact, see the history, and log an 
 
 ## Board site (live sheet online, render.yaml `srecrm-board`)
 - Runs only with `REAL_DATA_ONLINE=1`, its OWN Supabase project (public sign-ups off), and the Google token as a Render secret file. Never set REAL_DATA_ONLINE on the demo.
+- Google sign-in, NYU only: with `GOOGLE_SIGNIN_DOMAIN=nyu.edu`, the page shows only "Sign in with NYU Google" and lib/access.js turns away any session that isn't a Google sign-in (`amr` oauth + a linked google identity) with a confirmed @nyu.edu email. Members still need an account the admin created plus a `members.full_name`. Never set it before the Google provider is on in Supabase, or nobody can sign in.
 - Invite-only is enforced in server.js too: a signed-in person with no `members.full_name` gets 403. Outreach and task completion are logged as the signed-in member.
 - Access facts: `npm run access:sql` writes a SQL file next to the Google token; I review and paste it. Rerun it after owners or approvals change in the sheet.
 - Test it with the local rehearsal (`PUBLIC=1`, `DATA_SOURCE=google`, `REAL_DATA_ONLINE=1`, a stand-in Supabase), and never test writes against the real sheet without asking.

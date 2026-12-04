@@ -12,7 +12,13 @@ const PORT = Number(process.env.PORT) || 3000;
 const MODE = process.env.DATA_SOURCE || "sample";
 // Render sets RENDER=true. PUBLIC=1 lets you rehearse the public setup locally.
 const IS_PUBLIC = Boolean(process.env.RENDER) || process.env.PUBLIC === "1";
-const access = createAccess({ url: process.env.SUPABASE_URL, publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY });
+// GOOGLE_SIGNIN_DOMAIN=nyu.edu turns on "Google sign-in only, NYU emails only" (board site).
+// Leave it unset until the Google provider is set up in Supabase, or nobody can sign in.
+const access = createAccess({
+  url: process.env.SUPABASE_URL,
+  publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY,
+  googleDomain: process.env.GOOGLE_SIGNIN_DOMAIN || "",
+});
 // The live sheet online is opt-in (REAL_DATA_ONLINE=1, set only on the board site, never the demo).
 // Google mode acts as the admin's Google account, so every /api call must come from an invited
 // board member (Supabase sign-in + a members row with a board name set by an admin).
@@ -57,6 +63,7 @@ app.get("/api/config", (req, res) => {
     inviteOnly: INVITE_ONLY, // board site: no "Create account"; invite links set a password
     supabaseUrl: access.enabled ? process.env.SUPABASE_URL : "",
     supabasePublishableKey: access.enabled ? process.env.SUPABASE_PUBLISHABLE_KEY : "", // public by design; RLS protects data
+    googleDomain: access.enabled ? access.googleDomain : "", // set: show only "Sign in with Google"
   });
 });
 
@@ -68,6 +75,12 @@ app.use("/api", async (req, res, next) => {
     const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
     req.access = await access.forToken(token);
     if (!req.access) return res.status(401).json({ error: "Please sign in.", needLogin: true });
+    if (req.access.denied) {
+      const error = req.access.denied === "domain"
+        ? `Only @${access.googleDomain} Google accounts can use SRECRM. Sign in with your NYU account.`
+        : `Please sign in with your NYU Google account (@${access.googleDomain}).`;
+      return res.status(403).json({ error, googleRequired: true });
+    }
     if (INVITE_ONLY && !req.access.name) {
       return res.status(403).json({ error: "You're signed in, but not on the board list yet. Ask an admin to add you.", notInvited: true });
     }

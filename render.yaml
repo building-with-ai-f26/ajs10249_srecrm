@@ -57,6 +57,8 @@ services:
         sync: false             # the BOARD project, with public sign-ups turned off
       - key: SUPABASE_PUBLISHABLE_KEY
         sync: false
+      - key: GOOGLE_SIGNIN_DOMAIN
+        sync: false             # set to nyu.edu ONLY after the Google provider is on in Supabase
       - key: OPENROUTER_API_KEY
         sync: false             # its own key with a small credit limit
       - key: POSTHOG_KEY

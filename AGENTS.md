@@ -13,6 +13,25 @@ Live app: https://srecrm-board.onrender.com (NYU/Stern Google sign-in, invite-on
 6. Other commands: `npm run eval` (firm-profile eval, needs OPENROUTER_API_KEY), `npm run dedupe` (dry run first), `npm run access:sql`, `npm run members:add -- <csv>` (dry run; add `--apply` to create accounts).
 7. Sample data changes during tests: restore it with `git checkout data/sample/sample.json`.
 
+## Run SRECRM (same steps as README.md)
+
+```bash
+npm install
+cp .env.example .env   # then pick DATA_SOURCE and fill the paths
+npm start              # http://localhost:3000
+```
+
+- `DATA_SOURCE=sample` (default): made-up data in `data/sample/`. Use for screenshots.
+- `DATA_SOURCE=xlsx`: a downloaded copy of the sheet, read-only. Keep it outside the repo and OneDrive.
+- `DATA_SOURCE=google`: the live sheet. Needs an OAuth "Web application" client (Internal app in an NYU Cloud project, Sheets API enabled, redirect `http://localhost:3000/oauth2callback`). Its JSON and the sign-in token stay outside the repo. Open the app and click **Sign in with Google** once.
+
+## Project map
+- `server.js`: the Express server; every `/api/*` route, sign-in check, rate limits and write queue.
+- `lib/`: server logic; data sources (Google Sheet, sample, Excel copy), sheet-to-app mapping, access/claims, funnel stages and the AI helpers.
+- `public/`: the browser app (`index.html`, one file) and its images.
+- `scripts/`: admin tools (add board members, access SQL, dedupe, sheet surveys, evals) and migration self-checks in `scripts/sql/`.
+- `migrations/`: Supabase schema, RLS policies and database functions, run in order by AJ in the SQL Editor.
+
 ## File map
 | Path | What it is |
 |---|---|

@@ -51,6 +51,19 @@
     th { font-weight: 600; }
     code { font-size: 0.92em; }
   </style>
+  <!-- PostHog: pageviews of this Product Page only (public, write-only project key). No autocapture, no session replay. -->
+  <script>
+    !function(t,e){var o,n,p,r;e.__SV||(window.posthog=e,e._i=[],e.init=function(i,s,a){function g(t,e){var o=e.split(".");2==o.length&&(t=t[o[0]],e=o[1]),t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}}(p=t.createElement("script")).type="text/javascript",p.crossOrigin="anonymous",p.async=!0,p.src=s.api_host.replace(".i.posthog.com","-assets.i.posthog.com")+"/static/array.js",(r=t.getElementsByTagName("script")[0]).parentNode.insertBefore(p,r);var u=e;for(void 0!==a?u=e[a]=[]:a="posthog",u.people=u.people||[],u.toString=function(t){var e="posthog";return"posthog"!==a&&(e+="."+a),t||(e+=" (stub)"),e},u.people.toString=function(){return u.toString(1)+".people (stub)"},o="init capture register register_once unregister identify reset get_distinct_id set_config opt_in_capturing opt_out_capturing".split(" "),n=0;n<o.length;n++)g(u,o[n]);e._i.push([i,s,a])},e.__SV=1)}(document,window.posthog||[]);
+    posthog.init("phc_rnBhuwELvgZ7W93n8BTPqdKdk5WBdgww74WCFNUaRwJ8", {
+      api_host: "https://us.i.posthog.com",
+      person_profiles: "identified_only",
+      autocapture: false,
+      capture_pageview: true,
+      capture_pageleave: true,
+      disable_session_recording: true
+    });
+    posthog.register({ app: "srecrm", page: "product-page" });
+  </script>
 </head>
 <body>
   <main>
@@ -242,6 +255,7 @@
     <ul>
       <li><strong>What shipped:</strong> local prototype on Node + Express with made-up sample data (8 firms, 12 contacts, 10 outreach rows). Search a firm or contact, see owner, approval, last touch, sponsor status and tier, view full outreach history, and log a new outreach from the detail panel. Screenshots added above.</li>
       <li><strong>What broke:</strong> an old server process kept port 3000 busy after a restart; malformed requests returned an error page that exposed local file paths (fixed with a short JSON error); a sideways scrollbar in the results list (fixed); the first push was rejected until I pulled a README edit made on GitHub.</li>
+      <li><strong>What I learned:</strong> building the smallest version on made-up data first let me test every screen and share screenshots without risking a single real contact. Even a tiny prototype can leak things it shouldn't: the default error page showed local file paths. Since then, every error the app returns is a short message, and I check that the port is free before every test.</li>
       <li><strong>Cost:</strong> 1 hr, ~6M tokens (estimate, mostly cached). No API or hosting cost yet.</li>
       <li><strong>Next:</strong> Build 2: read the real Google Sheet through a service account (the riskiest part), add PostHog events, and publish PRD v2 with risks, architecture and budget.</li>
     </ul>

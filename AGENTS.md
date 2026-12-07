@@ -2,6 +2,40 @@
 
 One job: let a board member find a firm or contact, see the history, and log an outreach in under a minute.
 
+Live app: https://srecrm-board.onrender.com (NYU/Stern Google sign-in, invite-only). The public demo (srecrm-demo) is retired.
+
+## Run it locally (Windows, PowerShell)
+1. Node 22.9 or newer: `node --version`.
+2. `npm ci` (installs from package-lock.json).
+3. `Copy-Item .env.example .env`. With no other changes it runs on made-up data (`DATA_SOURCE=sample`), no Google or Supabase needed.
+4. Check port 3000 is free (`Get-NetTCPConnection -LocalPort 3000`), then `npm start` and open http://localhost:3000. Use the "Test as" picker to act as different board members.
+5. Live sheet locally (AJ only): set `DATA_SOURCE=google` and the `GOOGLE_*` paths in .env (files live in `C:\Users\spagn\srecrm-private`, never in the repo), `npm start`, then open http://localhost:3000/auth/google once to connect Google.
+6. Other commands: `npm run eval` (firm-profile eval, needs OPENROUTER_API_KEY), `npm run dedupe` (dry run first), `npm run access:sql`, `npm run members:add -- <csv>` (dry run; add `--apply` to create accounts).
+7. Sample data changes during tests: restore it with `git checkout data/sample/sample.json`.
+
+## File map
+| Path | What it is |
+|---|---|
+| `server.js` | Express server: every `/api/*` route, sign-in check, rate limits, write queue, claim/stage/email logic, the daily 30-day release check |
+| `public/index.html` | The whole front end (one file): Home, Dashboard, Firms & Outreach, Tasks, contact/firm pages, "Where do I start?", Help chat, PostHog events |
+| `lib/sources/google.js` | Live Google Sheet reads/writes (log tabs + Owner only) and Gmail sending |
+| `lib/sources/sample.js` | Made-up data in `data/sample/sample.json`, same interface as google.js |
+| `lib/sources/xlsx.js` | Read-only Excel copy of the sheet |
+| `lib/mapData.js` | Turns sheet tabs into app data; tab and column names; merges duplicate contacts |
+| `lib/access.js` | Supabase sign-in check (Google, NYU domains), members, claims, sharing, RPC calls with the person's own token |
+| `lib/stages.js` | Funnel stages from the Stage_Log tab |
+| `lib/approvals.js` | Chen approval decisions (dormant since Dec 4) |
+| `lib/orgProfile.js` | AI firm profiles (OpenRouter), cached |
+| `lib/helpAssistant.js` | In-app Help assistant (OpenRouter), knows only `docs/help-guide.md` |
+| `docs/help-guide.md` | Everything the Help assistant knows; keep in step with the app |
+| `docs/index.html` | Product Page: PRD, build log, screenshots |
+| `migrations/00N_*.sql` | Supabase schema and RLS, run by AJ in order in the SQL Editor |
+| `scripts/sql/00N_check.sql` | Rollback-only self-checks for each migration |
+| `scripts/` | Admin tools: add members, access SQL, dedupe, sheet/folder surveys, eval |
+| `tests/evals/` | Firm-profile eval cases and before/after results |
+| `render.yaml` | Render services (board site; demo retired) |
+| `SECURITY.md` | Security review and secret scan |
+
 ## Rules
 - Small changes. Commit after each working step with a clear message.
 - Never commit secrets. Keys, the service-account JSON, and the Google Sheet ID live in .env (listed in .gitignore).
@@ -28,12 +62,13 @@ One job: let a board member find a firm or contact, see the history, and log an 
 - Twice, a stale server still holding port 3000 served old code during a test. Before testing, check the port (`Get-NetTCPConnection -LocalPort 3000`) and stop any old process.
 - A scripted (heredoc/sed) edit silently turned the login regex `\s+` into `s+`, and every sign-in failed. Use the Edit tool for anything with backslashes, regexes or template strings, then grep the changed line to confirm it.
 
-## Shipping (public demo on Render)
-1. Run locally as the host would: `$env:PUBLIC="1"; $env:PORT="3100"; npm start`. It must start with `DATA_SOURCE=sample` and refuse google/xlsx.
-2. Rerun the security checks: no-login 401, Account B can't see C003's email (app and direct Supabase), 30 AI calls hit 429, secret-key grep of repo and history is clean, `npm audit --omit=dev` has no high-severity issues.
-3. Commit, then `git push` to main. Render auto-deploys from main (render.yaml). New schema: add `migrations/00N_*.sql` and ask me to run it in the Supabase SQL Editor before pushing code that needs it.
-4. Verify the live site: open it at phone width, sign in, find a firm, open a contact, log an outreach; then rerun the 401 / RLS / 429 checks against the live URL and grep the live page source for secret keys.
-5. Rollback: in Render, Events → pick the last good deploy → Rollback (or `git revert` the bad commit and push).
+## Shipping (board site on Render)
+1. Test locally on sample data first (`npm start`), including the changed flow in Chrome. Restore sample data afterwards.
+2. Rerun the security checks: no-login 401 on `/api/*`, secret-key grep of the repo is clean, `npm audit --omit=dev` has no high-severity issues.
+3. New schema: add `migrations/00N_*.sql` plus a `scripts/sql/00N_check.sql`; AJ runs both in the board Supabase SQL Editor BEFORE the code that needs them is pushed.
+4. Commit, then `git push` to main. Render auto-deploys `srecrm-board` from main (about 1 minute).
+5. Verify the live site: the new page is served (grep the live HTML for a new function name), `/api/*` without sign-in is 401, and the live page source has no secret keys.
+6. Rollback (2 minutes): Render → srecrm-board → Events → the last good deploy → Rollback. Or `git revert <bad commit>` and push. Migrations only add columns and functions, so old code keeps working on the newer database.
 
 ## Board site (live sheet online, render.yaml `srecrm-board`)
 - Runs only with `REAL_DATA_ONLINE=1`, its OWN Supabase project (public sign-ups off), and the Google token as a Render secret file. Never set REAL_DATA_ONLINE on the demo.

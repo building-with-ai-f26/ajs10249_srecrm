@@ -574,9 +574,9 @@
 
     // ---------- Analytics (PostHog) ----------
     // Off unless POSTHOG_KEY is set in .env. Privacy rule: no firm names, contact names, emails or
-    // search text ever go to PostHog, only event names, counts, channels and timings. Autocapture and
-    // session recording stay off because they would capture whatever is on screen, and the URL hash
-    // (which holds firm names and contact IDs) is stripped from every event.
+    // search text ever go to PostHog, only event names, counts, channels and timings. Autocapture stays
+    // off because it would record button text. Session replay is on with ALL text and inputs masked (see
+    // posthog.init below). The URL hash (which holds firm names and contact IDs) is stripped from every event.
     const openedAt = Date.now();
     let detailOpenedAt = null;
     function secondsSince(t) { return t ? Math.round((Date.now() - t) / 1000) : null; }
@@ -728,10 +728,12 @@
         autocapture: false,
         capture_pageview: false,
         capture_pageleave: false,
-        // Session replay only on the public demo (made-up data), with every input masked.
-        // Never on the live sheet, where the screen shows real contacts.
-        disable_session_recording: cfg.dataMode !== "sample",
-        session_recording: { maskAllInputs: true },
+        // Session replay (Dec 7): on the live sheet EVERY piece of text and every input is masked
+        // (shown as ***), so replays show layout, clicks and scrolling but no names, titles or emails.
+        // Images are blocked too. Sample data stays unmasked text with masked inputs.
+        session_recording: cfg.dataMode === "sample"
+          ? { maskAllInputs: true }
+          : { maskAllInputs: true, maskTextSelector: "*", blockSelector: "img, [data-ph-block]", recordCrossOriginIframes: false },
         sanitize_properties: props => {
           for (const k of ["$current_url", "$referrer", "$initial_referrer", "$initial_current_url"]) {
             if (k in props) props[k] = stripHash(props[k]);

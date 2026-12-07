@@ -31,6 +31,17 @@ Everything lives in the club's Google Sheet; the app reads it and writes outreac
 4. Click a name to open their page, or **Claim** to take them on.
 SRECRM focuses on New York, so there is no city filter.
 
+## Adding a firm or person
+Click **+ Add a firm or person** on Home (or **+ Add** on Firms & Outreach, or **+ Add a person here**
+on a firm's page). It walks you through three steps:
+1. **Firm:** type the name. SRECRM shows firms already in the list that match, even with "Inc." or
+   "LLC" or a small typo. Click **Use this firm** if it's there. If not, pick the type of firm and add it
+   as new; if similar firms exist, you must tick "this is a different firm" first.
+2. **People:** first and last name (required), title, email, LinkedIn link and Stern alum. SRECRM
+   warns you if the person is already at that firm. Tick "I'll reach out" to own them right away.
+3. **Review**, then **Save to SRECRM**. New rows go into the club's Google Sheet; nothing already there
+   changes. Duplicates (same firm name, same email, or same name at the same firm) are refused.
+
 ## Claiming contacts (ownership)
 - Every contact can have one owner on the board. Owning a contact means you're the one reaching out.
 - To claim: open an unowned contact and click **Claim** (admins see **I'll reach out**). The email

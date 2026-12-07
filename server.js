@@ -9,6 +9,7 @@ const { createAccess } = require("./lib/access");
 const { TAGS, DECISIONS, withApprovals } = require("./lib/approvals");
 const { askHelp } = require("./lib/helpAssistant");
 const { STAGES, CLOSED, SETTABLE, withStages } = require("./lib/stages");
+const { planRecords } = require("./lib/records");
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODE = process.env.DATA_SOURCE || "sample";
@@ -602,6 +603,50 @@ app.post("/api/stage", (req, res) => {
     await logStage(c, stage, by, note);
     cache = null;
     res.json({ Contact_ID: id, Stage: stage, released: CLOSED.includes(stage) });
+  });
+});
+
+// Add a firm and/or contacts from the guided "Add firm or contact" window. Any board member can.
+// Duplicates are checked against a fresh read of the sheet inside the write queue (lib/records.js):
+// an exact firm match is refused, a similar one needs confirmSimilar, and a contact with the same
+// email anywhere, or the same name at the same firm, is refused. New contacts start unowned.
+app.post("/api/records", (req, res) => {
+  if (!source.canWrite || !source.addRecords) return res.status(403).json({ error: "Adding is off while reading the Excel copy." });
+  const body = req.body || {};
+  const by = (req.access && req.access.name) || clean(body.By, 80) || "SRECRM";
+  const stamp = `Added in SRECRM by ${by} on ${today()}`;
+  const org = body.Org ? {
+    Org_Name: clean(body.Org.Org_Name, 120),
+    Type: clean(body.Org.Type, 60),
+    Website: clean(body.Org.Website, 200),
+    Sponsor_Status: "Prospect",
+    Notes: stamp,
+  } : null;
+  if (org && org.Org_Name.length < 2) return res.status(400).json({ error: "Type the firm's name." });
+  if (org && org.Website && !/^(https?:\/\/)?[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(org.Website)) return res.status(400).json({ error: "That website doesn't look right." });
+  const firmName = org ? "" : clean(body.Firm, 120);
+  if (!org && !firmName) return res.status(400).json({ error: "Pick a firm, or add a new one." });
+  const list = Array.isArray(body.Contacts) ? body.Contacts.slice(0, 10) : [];
+  const contacts = [];
+  for (const c of list) {
+    const row = {
+      First_Name: clean(c.First_Name, 60), Last_Name: clean(c.Last_Name, 60), Title: clean(c.Title, 120),
+      Email: clean(c.Email, 120).toLowerCase(), LinkedIn: clean(c.LinkedIn, 200),
+      Stern_Alum: c.Stern_Alum ? "Yes" : "", Source: stamp,
+    };
+    if (!row.First_Name && !row.Last_Name && !row.Title && !row.Email) continue; // blank row in the form
+    if (!row.First_Name || !row.Last_Name) return res.status(400).json({ error: "Each person needs a first and last name." });
+    if (row.Email && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(row.Email)) return res.status(400).json({ error: `${row.First_Name}'s email doesn't look right.` });
+    if (row.LinkedIn && !/^(https?:\/\/)?([\w-]+\.)?linkedin\.com\//i.test(row.LinkedIn)) return res.status(400).json({ error: `${row.First_Name}'s LinkedIn should be a linkedin.com link.` });
+    contacts.push(row);
+  }
+  if (!org && !contacts.length) return res.status(400).json({ error: "Add at least one person." });
+  queued(res, "Could not add to the sheet", async () => {
+    const result = await source.addRecords((firms, people) =>
+      planRecords({ org, firmName, contacts, confirmSimilar: Boolean(body.ConfirmSimilar) }, firms, people));
+    if (result.error) return res.status(409).json({ error: result.error, similar: result.similar || [], existing: result.existing || "" });
+    cache = null;
+    res.status(201).json({ Firm: result.firm, NewFirm: Boolean(result.newOrg), Contacts: result.contacts.map(c => ({ Contact_ID: c.Contact_ID, Name: `${c.First_Name} ${c.Last_Name}` })) });
   });
 });
 

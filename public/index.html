@@ -367,6 +367,19 @@
       <ol id="finder-results" style="margin:0;padding:0 20px 18px 40px"></ol>
     </dialog>
 
+    <!-- Guided "Add a firm or person": 1 pick or add the firm (duplicate check), 2 people, 3 review. -->
+    <dialog id="adder" aria-labelledby="adder-title" style="max-width:760px;width:94vw;border:1px solid var(--line);border-radius:14px;padding:0">
+      <div style="padding:18px 20px 18px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2 id="adder-title" style="margin:0">Add a firm or person</h2>
+          <button type="button" class="link" data-close-add aria-label="Close">✕ Close</button>
+        </div>
+        <p class="sub" id="adder-steps" style="margin:4px 0 12px"></p>
+        <div id="adder-body"></div>
+        <p id="adder-msg" role="status" style="margin:10px 0 0"></p>
+      </div>
+    </dialog>
+
     <!-- Help assistant: answers how-to questions from docs/help-guide.md (no contact data sent). -->
     <button type="button" class="btn" id="help-open" hidden style="position:fixed;right:18px;bottom:18px;z-index:20;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.18)">? Help</button>
     <dialog id="help" aria-labelledby="help-title" style="max-width:460px;width:94vw;border:1px solid var(--line);border-radius:14px;padding:0">
@@ -398,6 +411,7 @@
           <p>One place for SREC's sponsor pipeline: every firm, who's approved to contact, our sponsorship history, and every outreach — straight from the club's Google Sheet.</p>
           <div class="actions">
             <button type="button" class="btn" data-open-finder>Where do I start?</button>
+            <button type="button" class="btn ghost" data-open-add>+ Add a firm or person</button>
             <a class="btn ghost" href="#firms">Browse firms</a>
             <a class="btn ghost" href="#dashboard">Dashboard</a>
           </div>
@@ -514,6 +528,7 @@
         </div>
         <select id="type-filter" aria-label="Firm type"><option value="">All firm types</option></select>
         <button type="button" class="btn small" data-open-finder>Where do I start?</button>
+        <button type="button" class="btn ghost small" data-open-add>+ Add</button>
         <select id="owner-filter" aria-label="Assigned to"><option value="">Anyone's firms</option><option value="__none__">Unassigned firms</option></select>
       </div>
       <div class="chips" role="group" aria-label="Filter firms">
@@ -1234,7 +1249,7 @@
         </div>
         <h3>What they do</h3>
         <div class="about" id="about" data-org="${esc(o.Org_Name)}">${renderAbout(o)}</div>
-        <h3>People (${people.length})</h3>
+        <h3>People (${people.length})${data.Source.canWrite ? ` <button type="button" class="link" data-open-add="${esc(o.Org_Name)}" style="font-size:13px;font-weight:500;margin-left:8px">+ Add a person here</button>` : ""}</h3>
         ${people.length ? `<ul class="people">${people.map(c => personCard(c, o)).join("")}</ul>` : '<p class="empty">No contacts at this firm yet.</p>'}
         ${renderActivity(historyFor(people.map(c => c.Contact_ID)),
           openTasks().filter(t => t.Org_Name === o.Org_Name || people.some(c => c.Contact_ID === t.Contact_ID)),
@@ -1309,6 +1324,213 @@
         ${renderActivity(null, openTasks().filter(t => t.Contact_ID === c.Contact_ID),
           { Contact_ID: c.Contact_ID }, false)}`}`;
     }
+
+    // ---------- Add a firm or person (guided; the server re-checks duplicates in lib/records.js) ----------
+    // Same normalizing as lib/records.js normFirm: "The Related Companies, LLC" -> "related".
+    function normFirm(name) {
+      return String(name || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+        .replace(/&/g, " and ").replace(/[^a-z0-9 ]+/g, " ")
+        .replace(/\b(the|inc|incorporated|llc|l l c|lp|llp|ltd|limited|corp|corporation|co|cos|company|companies|group|holdings|plc|na|usa|us)\b/g, " ")
+        .replace(/\s+/g, " ").trim();
+    }
+    function firmHints(q) {
+      const n = normFirm(q);
+      if (!n) return { exact: null, near: [] };
+      const words = n.split(" ").filter(w => w.length > 2);
+      let exact = null;
+      const near = [];
+      for (const o of data.Organizations) {
+        const m = normFirm(o.Org_Name);
+        if (m === n) { exact = o.Org_Name; continue; }
+        const shared = words.filter(w => m.split(" ").includes(w)).length;
+        if (m.includes(n) || (m.length >= 4 && n.includes(m)) || (shared && shared / Math.max(words.length, 1) >= 0.6)) near.push(o.Org_Name);
+      }
+      return { exact, near: near.sort((a, b) => a.length - b.length).slice(0, 6) };
+    }
+    const normPerson = (f, l) => `${f || ""} ${l || ""}`.toLowerCase().replace(/[^a-z ]+/g, "").replace(/\s+/g, " ").trim();
+
+    let adder = null;
+    const blankPerson = () => ({ First_Name: "", Last_Name: "", Title: "", Email: "", LinkedIn: "", Stern_Alum: false });
+    function openAdder(firm) {
+      adder = { step: firm ? 2 : 1, firm: firm || "", query: "", newOrg: null, confirm: false, people: [blankPerson()], own: false, done: null };
+      document.getElementById("adder-msg").textContent = "";
+      const dlg = document.getElementById("adder");
+      if (!dlg.open) dlg.showModal(); // open first, so the first field can take focus
+      renderAdder();
+      track("add_opened", { from_firm: Boolean(firm) });
+    }
+    const firmLabel = () => adder.newOrg ? `${adder.newOrg.Org_Name} (new firm)` : adder.firm;
+
+    function renderAdder() {
+      const steps = ["Firm", "People", "Review"];
+      document.getElementById("adder-steps").innerHTML = adder.done ? "Done" :
+        steps.map((s, i) => i + 1 === adder.step ? `<strong>${i + 1}. ${s}</strong>` : `${i + 1}. ${s}`).join(" &nbsp;→&nbsp; ");
+      const body = document.getElementById("adder-body");
+      if (adder.done) {
+        const d = adder.done;
+        body.innerHTML = `<p><strong>Saved to the club's sheet.</strong> ${d.NewFirm ? `Added the firm <strong>${esc(d.Firm)}</strong>. ` : ""}${d.Contacts.length ? `Added ${d.Contacts.length} ${d.Contacts.length === 1 ? "person" : "people"} at ${esc(d.Firm)}: ${d.Contacts.map(c => esc(c.Name)).join(", ")}.` : ""}${d.claimed ? ` You own ${d.claimed}.` : ""}</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn" data-add-open="${esc("o:" + d.Firm)}">Open ${esc(d.Firm)}</button>
+            <button type="button" class="btn ghost" data-add-more="${esc(d.Firm)}">Add more people here</button>
+            <button type="button" class="btn ghost" data-add-restart>Add another firm</button>
+          </div>`;
+        return;
+      }
+      if (adder.step === 1) {
+        body.innerHTML = `
+          <label>Which firm? Start typing to check it isn't already in SRECRM.<br>
+            <input id="add-q" value="${esc(adder.query)}" placeholder="e.g. Brookfield Properties" autocomplete="off" style="width:100%"></label>
+          <div id="add-hints" style="margin-top:10px"></div>`;
+        renderFirmHints();
+        const q = document.getElementById("add-q");
+        q.addEventListener("input", () => { adder.query = q.value; adder.newOrg = null; adder.confirm = false; renderFirmHints(); });
+        q.focus();
+        return;
+      }
+      if (adder.step === 2) {
+        const existing = new Set(data.Contacts.filter(c => normFirm(c.Organization) === normFirm(adder.firm || adder.newOrg.Org_Name)).map(c => normPerson(...c.Name.split(/ (.+)/))));
+        body.innerHTML = `
+          <p style="margin:0 0 8px">People at <strong>${esc(firmLabel())}</strong>${adder.newOrg ? " (you can also save the firm with nobody yet)" : ""}.</p>
+          ${adder.people.map((p, i) => `
+            <fieldset style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 8px">
+              <legend class="sub" style="padding:0 4px">Person ${i + 1}${adder.people.length > 1 ? ` · <button type="button" class="link" data-add-remove="${i}" style="font-size:12px">remove</button>` : ""}</legend>
+              <div style="display:grid;grid-template-columns:1fr 1fr 2fr;gap:8px">
+                <label>First name<br><input data-p="${i}" data-f="First_Name" value="${esc(p.First_Name)}" maxlength="60" style="width:100%"></label>
+                <label>Last name<br><input data-p="${i}" data-f="Last_Name" value="${esc(p.Last_Name)}" maxlength="60" style="width:100%"></label>
+                <label>Title<br><input data-p="${i}" data-f="Title" value="${esc(p.Title)}" maxlength="120" placeholder="e.g. Vice President, Acquisitions" style="width:100%"></label>
+                <label>Email<br><input data-p="${i}" data-f="Email" type="email" value="${esc(p.Email)}" maxlength="120" style="width:100%"></label>
+                <label>LinkedIn link<br><input data-p="${i}" data-f="LinkedIn" value="${esc(p.LinkedIn)}" maxlength="200" placeholder="linkedin.com/in/..." style="width:100%"></label>
+                <label style="align-self:end"><input type="checkbox" data-p="${i}" data-f="Stern_Alum"${p.Stern_Alum ? " checked" : ""}> Stern alum</label>
+              </div>
+              <p class="sub" data-warn="${i}" style="margin:4px 0 0;color:var(--bad,#b42318)">${existing.has(normPerson(p.First_Name, p.Last_Name)) && p.Last_Name ? "Already in SRECRM at this firm." : ""}</p>
+            </fieldset>`).join("")}
+          ${adder.people.length < 10 ? '<button type="button" class="link" data-add-person>+ Add another person</button>' : ""}
+          ${me ? `<p style="margin:10px 0 0"><label><input type="checkbox" id="add-own"${adder.own ? " checked" : ""}> I'll reach out: make me the owner of the people I add (counts toward your 30)</label></p>` : ""}
+          <div style="display:flex;gap:8px;margin-top:12px">
+            <button type="button" class="btn ghost" data-add-back>← Back</button>
+            <button type="button" class="btn" data-add-review>Review →</button>
+          </div>`;
+        body.querySelectorAll("input[data-p]").forEach(inp => inp.addEventListener("input", () => {
+          const p = adder.people[+inp.dataset.p];
+          p[inp.dataset.f] = inp.type === "checkbox" ? inp.checked : inp.value;
+          const w = body.querySelector(`[data-warn="${inp.dataset.p}"]`);
+          w.textContent = p.Last_Name && existing.has(normPerson(p.First_Name, p.Last_Name)) ? "Already in SRECRM at this firm." : "";
+        }));
+        const own = document.getElementById("add-own");
+        if (own) own.addEventListener("change", () => { adder.own = own.checked; });
+        return;
+      }
+      const people = filledPeople();
+      body.innerHTML = `
+        <p><strong>Firm:</strong> ${esc(firmLabel())}${adder.newOrg ? ` · ${esc(adder.newOrg.Type || "type not set")}${adder.newOrg.Website ? " · " + esc(adder.newOrg.Website) : ""}` : ""}</p>
+        ${people.length ? `<p style="margin-bottom:4px"><strong>People (${people.length}):</strong></p><ul style="margin-top:0">${people.map(p =>
+          `<li>${esc(p.First_Name)} ${esc(p.Last_Name)}${p.Title ? ", " + esc(p.Title) : ""}${p.Email ? " · " + esc(p.Email) : ""}${p.Stern_Alum ? " · Stern alum" : ""}</li>`).join("")}</ul>` : "<p>No people yet.</p>"}
+        <p class="sub">This adds new rows to the club's Google Sheet. Nothing already there is changed.${adder.own && people.length ? " You'll own the people you add." : " New people start unclaimed."}</p>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="btn ghost" data-add-back>← Back</button>
+          <button type="button" class="btn" data-add-save>Save to SRECRM</button>
+        </div>`;
+    }
+
+    function renderFirmHints(similarFromServer) {
+      const box = document.getElementById("add-hints");
+      const q = adder.query.trim();
+      if (!q) { box.innerHTML = '<p class="sub">Type at least part of the name.</p>'; return; }
+      const { exact, near } = firmHints(q);
+      const similar = [...new Set([...(similarFromServer || []), ...near])].filter(n => n !== exact);
+      const useBtn = name => `<button type="button" class="btn small" data-add-use="${esc(name)}">Use this firm</button>`;
+      let html = "";
+      if (exact) html += `<p><strong>${esc(exact)}</strong> is already in SRECRM. ${useBtn(exact)}</p>`;
+      if (similar.length) html += `<p class="sub" style="margin-bottom:4px">${exact ? "Also similar:" : "Already in SRECRM, possibly the same firm:"}</p>
+        <ul style="margin:0 0 10px;padding-left:18px">${similar.map(n => `<li style="margin:4px 0">${esc(n)} ${useBtn(n)}</li>`).join("")}</ul>`;
+      if (!exact) {
+        const types = [...new Set(data.Organizations.map(o => o.Type).filter(Boolean))].sort();
+        html += `<div style="border-top:1px solid var(--line);padding-top:10px">
+          <p style="margin:0 0 6px"><strong>Not listed? Add “${esc(q)}” as a new firm.</strong></p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label>Type of firm<br><select id="add-type" style="width:100%"><option value="">Choose…</option>${types.map(t => `<option${adder.newOrg && adder.newOrg.Type === t ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+            <label>Website (optional)<br><input id="add-web" value="${esc(adder.newOrg ? adder.newOrg.Website : "")}" placeholder="example.com" style="width:100%"></label>
+          </div>
+          ${similar.length ? `<p style="margin:8px 0 0"><label><input type="checkbox" id="add-confirm"${adder.confirm ? " checked" : ""}> I checked the firms above: this is a different firm</label></p>` : ""}
+          <button type="button" class="btn" data-add-new style="margin-top:10px">Add new firm and continue →</button>
+        </div>`;
+      }
+      box.innerHTML = html;
+    }
+
+    const filledPeople = () => adder.people.filter(p => p.First_Name.trim() || p.Last_Name.trim() || p.Title.trim() || p.Email.trim());
+    const addMsg = (text, bad) => { const m = document.getElementById("adder-msg"); m.textContent = text; m.style.color = bad ? "var(--bad,#b42318)" : ""; };
+
+    document.addEventListener("click", async e => {
+      const t = e.target;
+      if (t.closest("[data-open-add]")) { openAdder(t.closest("[data-open-add]").dataset.openAdd || ""); return; }
+      if (!adder || !t.closest("#adder")) return;
+      if (t.closest("[data-close-add]")) { document.getElementById("adder").close(); return; }
+      addMsg("");
+      const use = t.closest("[data-add-use]");
+      if (use) { adder.firm = use.dataset.addUse; adder.newOrg = null; adder.step = 2; renderAdder(); return; }
+      if (t.closest("[data-add-new]")) {
+        const type = document.getElementById("add-type").value;
+        const web = document.getElementById("add-web").value.trim();
+        const confirmBox = document.getElementById("add-confirm");
+        if (!type) return addMsg("Choose the type of firm.", true);
+        if (confirmBox && !confirmBox.checked) return addMsg("Check the similar firms first. If yours is one of them, click Use this firm.", true);
+        adder.confirm = Boolean(confirmBox && confirmBox.checked);
+        adder.newOrg = { Org_Name: adder.query.trim(), Type: type, Website: web };
+        adder.firm = "";
+        adder.step = 2; renderAdder(); return;
+      }
+      if (t.closest("[data-add-person]")) { adder.people.push(blankPerson()); renderAdder(); return; }
+      const rm = t.closest("[data-add-remove]");
+      if (rm) { adder.people.splice(+rm.dataset.addRemove, 1); renderAdder(); return; }
+      if (t.closest("[data-add-back]")) { adder.step = adder.step === 2 && !adder.newOrg && adder.query === "" && adder.firm ? 1 : adder.step - 1; if (adder.step === 1) adder.query = adder.newOrg ? adder.newOrg.Org_Name : adder.query; renderAdder(); return; }
+      if (t.closest("[data-add-review]")) {
+        const people = filledPeople();
+        if (!people.length && !adder.newOrg) return addMsg("Add at least one person.", true);
+        const bad = people.find(p => !p.First_Name.trim() || !p.Last_Name.trim());
+        if (bad) return addMsg("Each person needs a first and last name.", true);
+        adder.step = 3; renderAdder(); return;
+      }
+      const restart = t.closest("[data-add-restart]");
+      if (restart) { openAdder(""); return; }
+      const more = t.closest("[data-add-more]");
+      if (more) { openAdder(more.dataset.addMore); return; }
+      const open = t.closest("[data-add-open]");
+      if (open) { document.getElementById("adder").close(); select(open.dataset.addOpen); return; }
+      const save = t.closest("[data-add-save]");
+      if (!save) return;
+      save.disabled = true;
+      addMsg("Saving…");
+      try {
+        const res = await fetch("/api/records", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ Org: adder.newOrg, Firm: adder.newOrg ? "" : adder.firm, Contacts: filledPeople(), ConfirmSimilar: adder.confirm }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.status === 409 && (json.similar || []).length) {
+          // Someone added a similar firm meanwhile, or the server's check is stricter: back to step 1.
+          adder.step = 1; adder.confirm = false; renderAdder(); renderFirmHints(json.similar);
+          return addMsg(json.error, true);
+        }
+        if (!res.ok) throw new Error(json.error || "Could not save");
+        let claimed = 0;
+        if (adder.own && me) {
+          for (const c of json.Contacts) {
+            const r = await fetch("/api/assign", { method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ kind: "contact", key: c.Contact_ID, owner: me, expected: "" }) });
+            if (r.ok) claimed++;
+          }
+        }
+        track("records_added", { new_firm: json.NewFirm, people: json.Contacts.length, claimed });
+        adder.done = { ...json, claimed: claimed ? `${claimed} of them` : "" };
+        await reloadData();
+        renderAdder();
+        addMsg("");
+      } catch (err) {
+        addMsg(err.message, true);
+        save.disabled = false;
+      }
+    });
 
     // ---------- Funnel stages (lib/stages.js) ----------
     const isOpenContact = c => c.Stage === "Unclaimed" && !c.Blocked && !c.Closed;

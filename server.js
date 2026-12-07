@@ -10,6 +10,7 @@ const { TAGS, DECISIONS, withApprovals } = require("./lib/approvals");
 const { askHelp } = require("./lib/helpAssistant");
 const { STAGES, CLOSED, SETTABLE, withStages } = require("./lib/stages");
 const { planRecords } = require("./lib/records");
+const { draftOutreach } = require("./lib/outreachDraft");
 
 const PORT = Number(process.env.PORT) || 3000;
 const MODE = process.env.DATA_SOURCE || "sample";
@@ -275,6 +276,37 @@ app.post("/api/help", aiLimit, async (req, res) => {
   } catch (err) {
     console.error("Help assistant failed:", err.message);
     res.status(502).json({ error: "The help assistant is unavailable right now. Try again in a minute." });
+  }
+});
+
+// Draft an outreach message (lib/outreachDraft.js). The contact and event are looked up here, so
+// only name, title, firm and event details reach the model, never emails or notes.
+app.post("/api/draft", aiLimit, async (req, res) => {
+  if (!process.env.OPENROUTER_API_KEY) return res.status(503).json({ error: "Drafting isn't set up here (no OpenRouter key)." });
+  const b = req.body || {};
+  const purpose = ["coffee", "event", "club"].includes(b.Purpose) ? b.Purpose : "coffee";
+  try {
+    const data = filterForPerson(await getData(), req);
+    const c = data.Contacts.find(x => x.Contact_ID === clean(b.Contact_ID, 20));
+    if (!c) return res.status(400).json({ error: "Unknown contact." });
+    if (c.Blocked) return res.status(403).json({ error: "The Chen Institute asked us not to contact this person." });
+    if (c.Closed) return res.status(403).json({ error: "This contact is closed. Ask an admin to reopen it first." });
+    let event = null;
+    if (purpose === "event") {
+      const e = (data.Events || []).find(x => x.Event_Name === clean(b.Event_Name, 200));
+      if (!e) return res.status(400).json({ error: "Pick an event." });
+      event = { name: e.Event_Name, date: e.Date, type: e.Event_Type };
+    }
+    const draft = await draftOutreach({
+      contact: { name: c.Name, title: c.Title, firm: c.Organization, alum: /^yes$/i.test(c.Stern_Alum || "") },
+      event, purpose, channel: b.Channel === "LinkedIn" ? "LinkedIn" : "Email",
+      why: clean(b.Why, 400), topics: clean(b.Topics, 600), aboutMe: clean(b.AboutMe, 300),
+      sender: (req.access && req.access.name) || clean(b.Sender, 80),
+    }, { apiKey: process.env.OPENROUTER_API_KEY });
+    res.json(draft);
+  } catch (err) {
+    console.error("Draft failed:", err.message);
+    res.status(502).json({ error: "Couldn't draft right now. Try again in a minute." });
   }
 });
 

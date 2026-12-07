@@ -380,6 +380,19 @@
       </div>
     </dialog>
 
+    <!-- Draft outreach: a few questions, then an AI draft (name/title/firm/event only) to edit and send. -->
+    <dialog id="drafter" aria-labelledby="drafter-title" style="max-width:720px;width:94vw;border:1px solid var(--line);border-radius:14px;padding:0">
+      <div style="padding:18px 20px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h2 id="drafter-title" style="margin:0">Draft outreach</h2>
+          <button type="button" class="link" data-close-draft aria-label="Close">✕ Close</button>
+        </div>
+        <p class="sub" id="draft-who" style="margin:4px 0 12px"></p>
+        <div id="draft-body"></div>
+        <p id="draft-msg" role="status" style="margin:10px 0 0"></p>
+      </div>
+    </dialog>
+
     <!-- Help assistant: answers how-to questions from docs/help-guide.md (no contact data sent). -->
     <button type="button" class="btn" id="help-open" hidden style="position:fixed;right:18px;bottom:18px;z-index:20;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,.18)">? Help</button>
     <dialog id="help" aria-labelledby="help-title" style="max-width:460px;width:94vw;border:1px solid var(--line);border-radius:14px;padding:0">
@@ -1532,6 +1545,143 @@
       }
     });
 
+    // ---------- Draft outreach (lib/outreachDraft.js) ----------
+    // Asks a few questions, then drafts an email or LinkedIn note. Only name, title, firm and the
+    // event go to the model (looked up by the server); the member's answers are their own words.
+    let drafter = null;
+    const DRAFT_PURPOSES = {
+      coffee: "☕ Coffee chat: learn about their work and tell them about the club",
+      event: "📅 Invite them to an SREC event",
+      club: "🤝 Introduce the club and how to stay connected (events, speaking, mentoring)",
+    };
+    function upcomingEvents() {
+      const today = new Date().toLocaleDateString("en-CA");
+      const list = data.Events || [];
+      const next = list.filter(e => e.Date && e.Date >= today).sort((a, b) => a.Date.localeCompare(b.Date));
+      return next.length ? next : list.slice(0, 8); // no future dates in the sheet: show the latest ones
+    }
+    function openDrafter(id, purpose) {
+      const c = data.Contacts.find(x => x.Contact_ID === id);
+      if (!c) return;
+      drafter = { c, purpose: purpose || "coffee", channel: "Email", event: "", why: "", topics: "", aboutMe: localStorage.getItem("srecrm.aboutMe") || "", draft: null, openedAt: Date.now() };
+      const dlg = document.getElementById("drafter");
+      if (!dlg.open) dlg.showModal();
+      document.getElementById("draft-who").textContent = `To ${c.Name}${c.Title ? ", " + c.Title : ""}${c.Organization ? " at " + c.Organization : ""}`;
+      document.getElementById("draft-msg").textContent = "";
+      renderDrafter();
+      track("draft_opened", { purpose: drafter.purpose });
+    }
+    function renderDrafter() {
+      const d = drafter, body = document.getElementById("draft-body");
+      if (d.draft) {
+        const email = d.c.Email && !d.c.Locked ? d.c.Email : "";
+        body.innerHTML = `
+          ${d.channel === "Email" ? `<label>Subject<br><input id="draft-subject" value="${esc(d.draft.subject)}" style="width:100%"></label>` : ""}
+          <label>Message (edit anything before sending)<br><textarea id="draft-text" rows="12" style="width:100%">${esc(d.draft.body)}</textarea></label>
+          <p class="sub" style="margin:4px 0 10px">Drafted by AI from the contact's name, title and firm and your answers. Check every fact before sending.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn" data-draft-copy>Copy message</button>
+            ${email && d.channel === "Email" ? '<button type="button" class="btn ghost" data-draft-mail>Open in my email</button>' : ""}
+            ${d.channel === "LinkedIn" ? `<a class="btn ghost" target="_blank" rel="noopener noreferrer" href="https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(`${d.c.Name} ${d.c.Organization || ""}`)}" data-draft-li>Find them on LinkedIn ↗</a>` : ""}
+            <button type="button" class="btn ghost" data-draft-log>I sent it: log outreach</button>
+            <button type="button" class="link" data-draft-redo>← Change my answers</button>
+          </div>
+          ${!email && d.channel === "Email" ? `<p class="sub" style="margin-top:8px">${d.c.Owner ? "You can't see their email yet: ask the owner first." : "Claim them to see their email."}</p>` : ""}`;
+        return;
+      }
+      const events = upcomingEvents();
+      body.innerHTML = `
+        <fieldset style="border:0;padding:0;margin:0 0 10px"><legend style="font-weight:600;margin-bottom:4px">What's this for?</legend>
+          ${Object.entries(DRAFT_PURPOSES).map(([k, v]) => `<label style="display:block;margin:3px 0"><input type="radio" name="draft-purpose" value="${k}"${d.purpose === k ? " checked" : ""}> ${esc(v)}</label>`).join("")}
+        </fieldset>
+        ${d.purpose === "event" ? `<label>Which event?<br><select id="draft-event" style="width:100%"><option value="">Choose an event…</option>${events.map(e =>
+          `<option value="${esc(e.Event_Name)}"${d.event === e.Event_Name ? " selected" : ""}>${esc(e.Event_Name)}${e.Date ? " · " + esc(e.Date) : ""}${e.Event_Type ? " · " + esc(e.Event_Type) : ""}</option>`).join("")}</select></label>
+          ${events.length ? "" : '<p class="sub">No events in the sheet\'s Events tab yet.</p>'}` : ""}
+        <label style="display:block;margin-top:8px">Why are you reaching out to them?<br>
+          <textarea id="draft-why" rows="2" maxlength="400" style="width:100%" placeholder="e.g. Stern alum who moved from brokerage to development; I'm recruiting for development roles">${esc(d.why)}</textarea></label>
+        <label style="display:block;margin-top:8px">What do you want to talk about? (bullet points)<br>
+          <textarea id="draft-topics" rows="3" maxlength="600" style="width:100%" placeholder="- How they made the switch to development&#10;- What their team looks for in summer associates&#10;- Whether they'd speak at an SREC panel">${esc(d.topics)}</textarea></label>
+        <label style="display:block;margin-top:8px">One line about you (optional, saved on this device)<br>
+          <input id="draft-about" maxlength="300" value="${esc(d.aboutMe)}" placeholder="e.g. 1st-year MBA at Stern, ex-acquisitions analyst, VP Sponsorships at SREC" style="width:100%"></label>
+        <div style="display:flex;gap:16px;align-items:center;margin-top:10px">
+          <span>Send by:</span>
+          ${["Email", "LinkedIn"].map(ch => `<label><input type="radio" name="draft-channel" value="${ch}"${d.channel === ch ? " checked" : ""}> ${ch}</label>`).join("")}
+        </div>
+        <button type="button" class="btn" data-draft-go style="margin-top:12px">✨ Draft my message</button>`;
+      body.querySelectorAll('input[name="draft-purpose"]').forEach(r => r.addEventListener("change", () => { saveDraftAnswers(); d.purpose = r.value; renderDrafter(); }));
+    }
+    function saveDraftAnswers() {
+      const v = id => (document.getElementById(id) || {}).value;
+      const d = drafter;
+      if (v("draft-why") !== undefined) d.why = v("draft-why");
+      if (v("draft-topics") !== undefined) d.topics = v("draft-topics");
+      if (v("draft-about") !== undefined) { d.aboutMe = v("draft-about"); localStorage.setItem("srecrm.aboutMe", d.aboutMe); }
+      if (v("draft-event") !== undefined) d.event = v("draft-event");
+      const ch = document.querySelector('input[name="draft-channel"]:checked');
+      if (ch) d.channel = ch.value;
+    }
+    const draftMsg = (t, bad) => { const m = document.getElementById("draft-msg"); m.textContent = t; m.style.color = bad ? "var(--bad,#b42318)" : ""; };
+    function currentDraftText() {
+      const s = document.getElementById("draft-subject"), t = document.getElementById("draft-text");
+      return { subject: s ? s.value : "", body: t ? t.value : "" };
+    }
+    document.addEventListener("click", async e => {
+      const t = e.target;
+      const open = t.closest("[data-draft]");
+      if (open) { openDrafter(open.dataset.draftFor, open.dataset.draft); return; }
+      if (!drafter || !t.closest("#drafter")) return;
+      if (t.closest("[data-close-draft]")) { document.getElementById("drafter").close(); return; }
+      const d = drafter;
+      if (t.closest("[data-draft-go]")) {
+        saveDraftAnswers();
+        if (d.purpose === "event" && !d.event) return draftMsg("Pick an event.", true);
+        if (!d.why.trim() && !d.topics.trim()) return draftMsg("Add at least a line on why you're reaching out or what you'd like to talk about.", true);
+        const btn = t.closest("[data-draft-go]");
+        btn.disabled = true; draftMsg("Drafting… (about 5 seconds)");
+        const started = Date.now();
+        try {
+          d.draft = await postJSON("/api/draft", { Contact_ID: d.c.Contact_ID, Purpose: d.purpose, Event_Name: d.event, Channel: d.channel, Why: d.why, Topics: d.topics, AboutMe: d.aboutMe, Sender: me });
+          track("draft_generated", { purpose: d.purpose, channel: d.channel, seconds: secondsSince(started) });
+          draftMsg(""); renderDrafter();
+        } catch (err) { draftMsg(err.message, true); btn.disabled = false; }
+        return;
+      }
+      if (t.closest("[data-draft-redo]")) { d.draft = null; renderDrafter(); return; }
+      if (t.closest("[data-draft-copy]")) {
+        const { subject, body } = currentDraftText();
+        try { await navigator.clipboard.writeText(subject ? `Subject: ${subject}\n\n${body}` : body); draftMsg("Copied. Paste it into your email or LinkedIn."); }
+        catch { document.getElementById("draft-text").select(); draftMsg("Press Ctrl+C to copy the selected text."); }
+        track("draft_copied", { purpose: d.purpose, channel: d.channel });
+        return;
+      }
+      if (t.closest("[data-draft-mail]")) {
+        const { subject, body } = currentDraftText();
+        location.href = `mailto:${encodeURIComponent(d.c.Email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        track("draft_mailto", { purpose: d.purpose });
+        return;
+      }
+      if (t.closest("[data-draft-log]")) {
+        // Prefill the contact's Log outreach form; the member still clicks Log outreach to save.
+        document.getElementById("drafter").close();
+        const form = document.getElementById("log-form");
+        if (!form) return;
+        const label = { coffee: "Coffee chat invite", event: `Invited to ${d.event}`, club: "Club introduction" }[d.purpose];
+        form.elements.Summary.value = `${label} (${d.channel}, drafted in SRECRM).`;
+        const opt = [...form.elements.Channel.options].find(o => o.value.toLowerCase().includes(d.channel.toLowerCase()));
+        if (opt) form.elements.Channel.value = opt.value;
+        form.scrollIntoView({ behavior: "smooth", block: "center" });
+        form.elements.Summary.focus();
+        track("draft_log_prefilled", { purpose: d.purpose });
+      }
+    });
+    // Suggested actions on a contact: what to send next, one click into the drafter.
+    function suggestedActions(c) {
+      if (c.Blocked || c.Closed) return "";
+      const b = (k, label) => `<button type="button" class="btn ${k === "coffee" ? "" : "ghost "}small" data-draft="${k}" data-draft-for="${esc(c.Contact_ID)}">${label}</button>`;
+      return `<div style="margin-top:8px"><span class="sub" style="font-size:12px">Suggested actions</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">${b("coffee", "☕ Invite to coffee chat")}${b("event", "📅 Invite to an event")}${b("club", "✉️ Draft outreach")}</div></div>`;
+    }
+
     // ---------- Funnel stages (lib/stages.js) ----------
     const isOpenContact = c => c.Stage === "Unclaimed" && !c.Blocked && !c.Closed;
     const FUNNEL = ["Unclaimed", "Claimed", "Contacted", "Interested", "Engaged", "No response", "Not interested"];
@@ -1579,6 +1729,7 @@
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><strong>Stage</strong> ${stageBadge(c)}
           ${c.Stage_Date ? `<span class="sub" style="font-size:12px">since ${esc(c.Stage_Date)}${c.Stage_By ? " · " + esc(c.Stage_By) : ""}</span>` : ""}</div>
         <p style="margin:6px 0 0"><strong>Next step:</strong> ${esc(tip)}</p>${expiring}
+        ${suggestedActions(c)}
         ${buttons || reopen ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${buttons}${reopen}</div>` : ""}
       </div>`;
     }

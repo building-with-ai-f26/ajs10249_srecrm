@@ -31,6 +31,17 @@ Everything lives in the club's Google Sheet; the app reads it and writes outreac
 4. Click a name to open their page, or **Claim** to take them on.
 SRECRM focuses on New York, so there is no city filter.
 
+## Suggested actions and drafting outreach
+Each contact's Stage box has **Suggested actions**: **☕ Invite to coffee chat**, **📅 Invite to an
+event** and **✉️ Draft outreach**. Each opens a short form:
+1. What it's for (coffee chat, an SREC event from the sheet's Events tab, or introducing the club).
+2. Why you're reaching out, and what you want to talk about (bullet points).
+3. One line about you (saved on your device), and Email or LinkedIn.
+Click **✨ Draft my message**. AI writes a short draft you can edit. It only gets the person's name,
+title and firm, the event, and your answers: never emails, phones or notes. Then **Copy message**,
+**Open in my email** (if you can see their email), and after sending click **I sent it: log outreach**,
+which fills in the outreach log for you to save. Always check the facts before sending.
+
 ## Adding a firm or person
 Click **+ Add a firm or person** on Home (or **+ Add** on Firms & Outreach, or **+ Add a person here**
 on a firm's page). It walks you through three steps:

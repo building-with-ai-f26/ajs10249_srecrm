@@ -726,6 +726,7 @@
         api_host: cfg.posthogHost,
         person_profiles: "identified_only",
         autocapture: false,
+        capture_dead_clicks: false, // would send the text of clicked elements (could be a contact's name)
         capture_pageview: false,
         capture_pageleave: false,
         // Session replay (Dec 7): on the live sheet EVERY piece of text and every input is masked
